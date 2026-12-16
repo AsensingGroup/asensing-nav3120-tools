@@ -101,3 +101,7 @@ nav3120-tools report --diagnose-report diagnose.json --gga-report analyze.json \
 - 客户原始日志、真值轨迹和坐标不得提交到仓库，也不得写入共享报告。
 - 仓库只保存合成或获准脱敏的测试数据。共享报告、图表和导出文件前，按[贡献指南](CONTRIBUTING.md)检查数据边界。
 - 诊断结论只描述可观测现象；根因由算法负责人确认。
+
+## 许可声明
+
+本仓库及其代码、文档与协议解析实现归 Guangzhou ASENSING Technology Co., Ltd.（Asensing）所有，仅限授权客户及评估合作伙伴在内部配合 NAV3120SAA-P 产品使用，禁止未经书面授权的再分发或用于竞品开发。完整条款见 [LICENSE](LICENSE)。
