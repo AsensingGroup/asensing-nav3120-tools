@@ -5,7 +5,7 @@ description: First-line triage of NAV3120SAA-P GNSS cases from NMEA and RTCM/407
 
 # GNSS Case Analysis
 
-Local, deterministic triage with the `nav3120-tools` CLI. All commands read local files only. See [CLI reference](../../docs/cli-reference.md) for flags, exit codes and JSON Schemas.
+Local, deterministic triage with the `nav3120-tools` CLI. All commands read local files only. When running from the repository root and `nav3120-tools` is not on `PATH`, invoke commands via `uv run nav3120-tools ...` (or `python -m fae ...` for core standard-library commands without `.[plot]`). See [CLI reference](../../docs/cli-reference.md) for flags, exit codes and JSON Schemas.
 
 ## Procedure
 
@@ -26,6 +26,7 @@ Local, deterministic triage with the `nav3120-tools` CLI. All commands read loca
 
 ## Rules
 
+- Keep raw customer logs outside the repository and pass their external paths to CLI flags (request read access if the agent prompts for an external directory). Write intermediate JSON files, charts, and reports to an external working directory rather than inside the repository.
 - State only what the evidence supports; mark missing inputs as unknown, not as healthy.
 - Do not infer algorithm internals from outputs.
 - Share only sanitized results: no raw customer logs, host paths, internal addresses or credentials.

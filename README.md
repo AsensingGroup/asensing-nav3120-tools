@@ -60,6 +60,19 @@ nav3120-tools report --diagnose-report diagnose.json --gga-report analyze.json \
 
 字段、阈值和判据见 [CLI 参考](docs/cli-reference.md) 与 [一级技术支持指南](docs/support-guide.md)。
 
+## 配合本地 AI Agent 使用
+
+在仓库根目录启动本地 AI Agent（如 Copilot、Claude Code、Codex、Cursor 等）即可直接使用，无需全局安装：
+
+1. 按上方“快速开始”在仓库根目录创建 `.venv` 并安装依赖；
+2. 在仓库根目录启动 AI Agent，直接提供仓库外部日志路径（例如 `<log-dir>/field.nmea`）和排查或评估目标；
+3. Agent 在未激活 `.venv` 时通过 `uv run nav3120-tools ...`（或核心命令 `python -m fae ...`）执行分析，并将中间 JSON、图表和报告输出到仓库外的工作目录。
+
+使用边界：
+
+- 不要将客户原始日志或真值轨迹复制到仓库目录内；
+- 当 Agent 读取仓库外部日志目录弹出访问确认时，按提示授予只读访问权限即可。
+
 ## 仓库结构
 
 | 路径 | 用途 |

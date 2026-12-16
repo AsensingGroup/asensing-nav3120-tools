@@ -3,8 +3,9 @@
 ## Scope and Boundaries
 
 - Keep `fae/` as a stateless, deterministic local analysis kernel using the Python standard library only. Keep optional Matplotlib static chart rendering in `fae_plot/` (`[project.optional-dependencies].plot`).
-- The CLI is `nav3120-tools`; `fae` and `python -m fae` are equivalent entry points.
+- The CLI is `nav3120-tools`; `fae` and `python -m fae` are equivalent entry points. When running from the repository root with a local `.venv` and `nav3120-tools` is not on `PATH`, invoke it via `uv run nav3120-tools ...` (or `python -m fae ...` for core standard-library commands without `.[plot]`).
 - Commit only synthetic or approved sanitized fixtures under `tests/fixtures/` and versioned schemas under `docs/schemas/`. Keep customer raw logs, truth tracks, coordinates, host paths, internal addresses, and credentials out of the repository.
+- Keep customer raw logs outside the repository and pass their external paths to CLI flags; write intermediate JSON files, charts, and reports to an external working directory rather than inside the repository.
 - Use `<TYPE>: <DESCRIPTION>` commit messages (`FEAT`, `FIX`, `PERF`, `DOCS`, `STYLE`, `REF`, `TEST`, `REVERT`).
 
 ## Context Pointers

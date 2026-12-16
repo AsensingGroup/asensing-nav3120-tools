@@ -5,7 +5,7 @@ description: Field evaluation of NAV3120SAA-P receivers against a truth referenc
 
 # GNSS Field Evaluation
 
-Local evaluation with the `nav3120-tools` CLI. See [CLI reference](../../docs/cli-reference.md) for flags, exit codes and JSON Schemas. For fault triage of a single case use [gnss-case-analysis](../gnss-case-analysis/SKILL.md).
+Local evaluation with the `nav3120-tools` CLI. When running from the repository root and `nav3120-tools` is not on `PATH`, invoke commands via `uv run nav3120-tools ...` (or `python -m fae ...` for core standard-library commands without `.[plot]`). See [CLI reference](../../docs/cli-reference.md) for flags, exit codes and JSON Schemas. For fault triage of a single case use [gnss-case-analysis](../gnss-case-analysis/SKILL.md).
 
 ## Procedure
 
@@ -25,4 +25,4 @@ Local evaluation with the `nav3120-tools` CLI. See [CLI reference](../../docs/cl
 
 ## Delivery
 
-Deliver only sanitized JSON, charts and summaries. Do not include raw customer logs, host paths, internal addresses or credentials. Follow the contribution rules in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+Keep raw customer logs and truth tracks outside the repository and pass their external paths to CLI flags (request read access if the agent prompts for an external directory). Write intermediate JSON files, charts, and summaries to an external working directory rather than inside the repository. Deliver only sanitized JSON, charts and summaries. Do not include raw customer logs, host paths, internal addresses or credentials. Follow the contribution rules in [CONTRIBUTING.md](../../CONTRIBUTING.md).
