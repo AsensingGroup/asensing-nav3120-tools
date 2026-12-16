@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/signal-output.schema.json",
+  "title": "NMEA GSV signal quality report",
+  "description": "Output of analyze_signal. C/N0 statistics use untrimmed arithmetic means per epoch. Percentiles use linear interpolation.",
+  "type": "object",
+  "required": ["schema_version", "status", "input", "options", "counts", "tracked_satellites", "overall", "bands", "constellations", "windows", "limitations"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0", "description": "Version of this contract." },
+    "status": {
+      "enum": ["ok", "no_usable_data"],
+      "description": "ok: at least one epoch contains a tracked satellite. no_usable_data: no such epoch."
+    },
+    "input": {
+      "type": "object",
+      "required": ["path", "size_bytes", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "description": "Resolved path to the input file." },
+        "size_bytes": { "$ref": "#/$defs/count", "description": "Number of input bytes read." },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the bytes read." }
+      }
+    },
+    "options": {
+      "type": "object",
+      "required": ["elevation_mask_deg", "low_cn0_threshold_dbhz", "constellations"],
+      "additionalProperties": false,
+      "properties": {
+        "elevation_mask_deg": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 90,
+          "description": "Inclusive minimum elevation for C/N0 statistics. Zero accepts missing elevation."
+        },
+        "low_cn0_threshold_dbhz": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Eligible C/N0 observations strictly below this threshold are counted as low."
+        },
+        "constellations": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["GPS", "GLONASS", "Galileo", "BDS", "QZSS", "IRNSS"] },
+          "description": "Selected constellations in canonical order."
+        }
+      }
+    },
+    "windows": {
+      "type": "object",
+      "description": "Time-windowed summaries of valid epochs in input order, with UTC seconds extended across midnight.",
+      "required": ["startup_window_s", "low_tracked_threshold", "time_span", "startup", "degraded_window_count", "degraded"],
+      "additionalProperties": false,
+      "properties": {
+        "startup_window_s": { "type": "number", "const": 60.0 },
+        "low_tracked_threshold": { "type": "integer", "const": 6 },
+        "time_span": {
+          "type": "object",
+          "description": "First and last valid epoch times, or all null when there are no valid epochs.",
+          "required": ["start_utc_s", "end_utc_s", "duration_s"],
+          "additionalProperties": false,
+          "properties": {
+            "start_utc_s": { "$ref": "#/$defs/nullableNonnegative" },
+            "end_utc_s": { "$ref": "#/$defs/nullableNonnegative" },
+            "duration_s": { "type": ["number", "null"], "description": "End minus start, rounded to milliseconds." }
+          }
+        },
+        "startup": { "$ref": "#/$defs/startupWindow" },
+        "degraded_window_count": { "$ref": "#/$defs/count", "description": "Total number of degraded windows before selection." },
+        "degraded": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/degradedWindow" },
+          "description": "Contiguous runs of degraded valid epochs. If capped, the longest runs by epoch count are selected, with ties favoring earlier starts, and listed chronologically."
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "lines_total", "gsv_sentences", "checksum_failures", "unmapped_talker_gsv",
+        "filtered_prn_observations", "pre_epoch_gsv_sentences", "valid_epochs", "epoch_time_source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "lines_total": { "$ref": "#/$defs/count", "description": "All lines read." },
+        "gsv_sentences": { "$ref": "#/$defs/count", "description": "GSV sentences detected, including failed checksums." },
+        "checksum_failures": { "$ref": "#/$defs/count", "description": "All dollar-prefixed sentences with a missing or invalid checksum." },
+        "unmapped_talker_gsv": { "$ref": "#/$defs/count", "description": "Checksum-valid GSV sentences with unsupported talkers." },
+        "filtered_prn_observations": { "$ref": "#/$defs/count", "description": "Invalid satellite IDs in checksum-valid GSV observations for selected constellations within epochs." },
+        "pre_epoch_gsv_sentences": { "$ref": "#/$defs/count", "description": "Checksum-valid GSV sentences before any accepted epoch marker." },
+        "valid_epochs": { "$ref": "#/$defs/count", "description": "Epochs containing at least one tracked satellite in a selected constellation, regardless of C/N0 eligibility." },
+        "epoch_time_source": {
+          "enum": ["rmc", "gga", null],
+          "description": "rmc if a valid RMC marker was seen, gga if only GGA markers were accepted, or null if no marker was accepted."
+        }
+      }
+    },
+    "tracked_satellites": {
+      "$ref": "#/$defs/satelliteCountDistribution",
+      "description": "Distribution of per-epoch unique constellation and PRN pairs across valid epochs."
+    },
+    "overall": {
+      "type": "object",
+      "required": ["cn0_mean_dbhz", "cn0_max_dbhz", "high_cn0_threshold_dbhz", "satellites_above_high_cn0"],
+      "additionalProperties": false,
+      "properties": {
+        "cn0_mean_dbhz": {
+          "$ref": "#/$defs/nullableNonnegative",
+          "description": "Mean of the per-epoch means of eligible C/N0 observations, including unmapped bands. Null if none are eligible."
+        },
+        "cn0_max_dbhz": {
+          "$ref": "#/$defs/nullableNonnegative",
+          "description": "Highest single eligible C/N0 observation, or null if none are eligible."
+        },
+        "high_cn0_threshold_dbhz": { "const": 35.0 },
+        "satellites_above_high_cn0": {
+          "$ref": "#/$defs/satelliteCountDistribution",
+          "description": "Distribution of per-epoch unique constellation and PRN pairs with at least one eligible C/N0 strictly above the threshold. Includes zero counts for valid epochs without strong signals."
+        }
+      }
+    },
+    "bands": {
+      "type": "object",
+      "description": "Only observations with a signal ID mapped to a known band contribute to these summaries.",
+      "required": ["L1", "L2", "L5"],
+      "additionalProperties": false,
+      "properties": {
+        "L1": { "$ref": "#/$defs/band" },
+        "L2": { "$ref": "#/$defs/band" },
+        "L5": { "$ref": "#/$defs/band" }
+      }
+    },
+    "constellations": {
+      "type": "object",
+      "description": "Selected constellations with at least one tracked satellite, in canonical order. Observations with unknown bands can still contribute.",
+      "additionalProperties": false,
+      "properties": {
+        "GPS": { "$ref": "#/$defs/constellation" },
+        "GLONASS": { "$ref": "#/$defs/constellation" },
+        "Galileo": { "$ref": "#/$defs/constellation" },
+        "BDS": { "$ref": "#/$defs/constellation" },
+        "QZSS": { "$ref": "#/$defs/constellation" },
+        "IRNSS": { "$ref": "#/$defs/constellation" }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "nullableCount": { "type": ["integer", "null"], "minimum": 0 },
+    "nullableNonnegative": { "type": ["number", "null"], "minimum": 0 },
+    "startupWindow": {
+      "type": ["object", "null"],
+      "description": "Valid epochs through the inclusive startup cutoff, or null when there are no valid epochs.",
+      "required": [
+        "start_utc_s", "end_utc_s", "duration_s", "epoch_count",
+        "tracked_min", "tracked_mean", "cn0_mean_dbhz", "low_cn0_ratio_pct"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "start_utc_s": { "type": "number", "minimum": 0 },
+        "end_utc_s": { "type": "number", "minimum": 0 },
+        "duration_s": { "type": "number", "description": "End minus start, rounded to milliseconds." },
+        "epoch_count": { "type": "integer", "minimum": 1 },
+        "tracked_min": { "type": "integer", "minimum": 1 },
+        "tracked_mean": { "type": "number", "minimum": 1 },
+        "cn0_mean_dbhz": { "$ref": "#/$defs/nullableNonnegative", "description": "Mean of eligible epoch C/N0 means, or null if absent." },
+        "low_cn0_ratio_pct": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Percentage of eligible observations strictly below the low C/N0 threshold, or null if absent."
+        }
+      }
+    },
+    "degradedWindow": {
+      "type": "object",
+      "required": [
+        "start_utc_s", "end_utc_s", "duration_s", "epoch_count", "reasons",
+        "tracked_min", "tracked_mean", "cn0_min_dbhz", "cn0_mean_dbhz"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "start_utc_s": { "type": "number", "minimum": 0 },
+        "end_utc_s": { "type": "number", "minimum": 0 },
+        "duration_s": { "type": "number", "description": "End minus start, rounded to milliseconds." },
+        "epoch_count": { "type": "integer", "minimum": 1 },
+        "reasons": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["low_cn0", "low_tracked_satellites"] },
+          "description": "Sorted reasons triggered by any epoch in the run. Thresholds are strict and low_cn0 uses epoch means."
+        },
+        "tracked_min": { "type": "integer", "minimum": 1 },
+        "tracked_mean": { "type": "number", "minimum": 1 },
+        "cn0_min_dbhz": { "$ref": "#/$defs/nullableNonnegative", "description": "Minimum eligible epoch C/N0 mean, or null if absent." },
+        "cn0_mean_dbhz": { "$ref": "#/$defs/nullableNonnegative", "description": "Mean of eligible epoch C/N0 means, or null if absent." }
+      }
+    },
+    "satelliteCountDistribution": {
+      "type": "object",
+      "description": "All values are null if there are no valid epochs.",
+      "required": ["min", "p05", "median", "mean", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "min": { "$ref": "#/$defs/nullableCount" },
+        "p05": { "$ref": "#/$defs/nullableNonnegative" },
+        "median": { "$ref": "#/$defs/nullableNonnegative" },
+        "mean": { "$ref": "#/$defs/nullableNonnegative" },
+        "max": { "$ref": "#/$defs/nullableCount" }
+      }
+    },
+    "band": {
+      "type": "object",
+      "description": "Distribution of epoch-mean C/N0 for one band. C/N0 metrics and low ratio are null when no observation is eligible.",
+      "required": [
+        "epoch_count", "observation_count", "cn0_mean_dbhz", "cn0_median_dbhz",
+        "cn0_p05_dbhz", "cn0_min_dbhz", "cn0_max_dbhz", "low_cn0_ratio_pct"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "epoch_count": { "$ref": "#/$defs/count", "description": "Epochs with at least one eligible observation in the band." },
+        "observation_count": { "$ref": "#/$defs/count", "description": "Number of eligible observations in the band." },
+        "cn0_mean_dbhz": { "$ref": "#/$defs/nullableNonnegative" },
+        "cn0_median_dbhz": { "$ref": "#/$defs/nullableNonnegative" },
+        "cn0_p05_dbhz": { "$ref": "#/$defs/nullableNonnegative" },
+        "cn0_min_dbhz": { "$ref": "#/$defs/nullableNonnegative" },
+        "cn0_max_dbhz": { "$ref": "#/$defs/nullableNonnegative" },
+        "low_cn0_ratio_pct": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Percentage of eligible observations below the low C/N0 threshold."
+        }
+      }
+    },
+    "constellation": {
+      "type": "object",
+      "required": ["epoch_count", "observation_count", "tracked_mean", "tracked_max", "cn0_mean_dbhz", "cn0_p05_dbhz"],
+      "additionalProperties": false,
+      "properties": {
+        "epoch_count": { "type": "integer", "minimum": 1, "description": "Epochs with at least one tracked satellite in this constellation." },
+        "observation_count": { "$ref": "#/$defs/count", "description": "Number of eligible C/N0 observations in this constellation." },
+        "tracked_mean": { "type": "number", "minimum": 1, "description": "Mean unique tracked satellite count over epochs containing this constellation." },
+        "tracked_max": { "type": "integer", "minimum": 1, "description": "Maximum unique tracked satellite count over epochs containing this constellation." },
+        "cn0_mean_dbhz": { "$ref": "#/$defs/nullableNonnegative", "description": "Mean of epoch-mean C/N0 values, or null if absent." },
+        "cn0_p05_dbhz": { "$ref": "#/$defs/nullableNonnegative", "description": "Fifth percentile of epoch-mean C/N0 values, or null if absent." }
+      }
+    }
+  }
+}

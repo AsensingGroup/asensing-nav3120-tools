@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/ephemeris-output.schema.json",
+  "title": "Broadcast ephemeris health and version conflict analysis",
+  "description": "Structured report written by fae ephemeris.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "status",
+    "input",
+    "summary",
+    "constellations",
+    "same_toe_conflicts",
+    "unhealthy_samples"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "status": { "enum": ["ok", "no_ephemeris_records"] },
+    "input": {
+      "type": "object",
+      "required": ["path", "format_requested", "format_detected", "size_bytes"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "format_requested": { "enum": ["auto", "rtcm3", "rinex"] },
+        "format_detected": { "enum": ["rtcm3", "rinex"] },
+        "size_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "record_count",
+        "satellite_count",
+        "unhealthy_count",
+        "unhealthy_satellites",
+        "same_toe_conflict_count",
+        "same_toe_conflict_satellites"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "record_count": { "type": "integer", "minimum": 0 },
+        "satellite_count": { "type": "integer", "minimum": 0 },
+        "unhealthy_count": { "type": "integer", "minimum": 0 },
+        "unhealthy_satellites": { "type": "array", "items": { "type": "string" } },
+        "same_toe_conflict_count": { "type": "integer", "minimum": 0 },
+        "same_toe_conflict_satellites": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "constellations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "record_count",
+          "satellite_count",
+          "satellites",
+          "unhealthy_count",
+          "same_toe_conflict_count"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "record_count": { "type": "integer", "minimum": 0 },
+          "satellite_count": { "type": "integer", "minimum": 0 },
+          "satellites": { "type": "array", "items": { "type": "string" } },
+          "unhealthy_count": { "type": "integer", "minimum": 0 },
+          "same_toe_conflict_count": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "same_toe_conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "sat",
+          "constellation",
+          "week",
+          "toe_s",
+          "versions",
+          "preferred",
+          "selection_rule",
+          "has_health_change"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "sat": { "type": "string" },
+          "constellation": { "type": "string" },
+          "week": { "type": ["integer", "null"] },
+          "toe_s": { "type": ["number", "null"] },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["iode", "iodc", "sv_health", "count", "first_record", "last_record"],
+              "additionalProperties": false,
+              "properties": {
+                "iode": { "type": ["integer", "null"] },
+                "iodc": { "type": ["integer", "null"] },
+                "sv_health": { "type": "integer" },
+                "count": { "type": "integer", "minimum": 1 },
+                "first_record": { "type": "integer", "minimum": 0 },
+                "last_record": { "type": "integer", "minimum": 0 }
+              }
+            }
+          },
+          "preferred": {
+            "type": ["object", "null"],
+            "required": ["iode", "iodc", "sv_health"],
+            "additionalProperties": false,
+            "properties": {
+              "iode": { "type": ["integer", "null"] },
+              "iodc": { "type": ["integer", "null"] },
+              "sv_health": { "type": "integer" }
+            }
+          },
+          "selection_rule": { "type": "string" },
+          "has_health_change": { "type": "boolean" }
+        }
+      }
+    },
+    "unhealthy_samples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sat", "constellation", "week", "toe_s", "iode", "iodc", "sv_health", "record_index"],
+        "additionalProperties": false,
+        "properties": {
+          "sat": { "type": "string" },
+          "constellation": { "type": "string" },
+          "week": { "type": ["integer", "null"] },
+          "toe_s": { "type": ["number", "null"] },
+          "iode": { "type": ["integer", "null"] },
+          "iodc": { "type": ["integer", "null"] },
+          "sv_health": { "type": "integer" },
+          "record_index": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+* text=auto
+*.md text eol=lf
+*.json text eol=lf
+*.ini text eol=lf
+*.patch -text whitespace=cr-at-eol
+*.bin binary

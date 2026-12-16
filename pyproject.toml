@@ -1,0 +1,21 @@
+[project]
+name = "asensing-nav3120-tools"
+version = "0.1.0"
+description = "Deterministic GNSS NMEA and RTCM3 analysis tools for NAV3120SAA-P"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.7"]
+
+[project.scripts]
+nav3120-tools = "fae.cli:main"
+fae = "fae.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["fae", "fae_plot"]
+module-root = ""

@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/probe-output.schema.json",
+  "title": "GNSS input probe report",
+  "type": "object",
+  "required": [
+    "schema_version", "status", "suggested_mode", "input", "detected_formats", "primary_format",
+    "has_positioning_results", "positioning_sources", "formats", "content_summary", "limitations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "status": { "enum": ["ok", "unknown_format"] },
+    "suggested_mode": { "enum": ["rtk", "ppp", "ort", null] },
+    "input": {
+      "type": "object",
+      "required": ["path", "size_bytes", "bytes_scanned", "scan_truncated"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "size_bytes": { "$ref": "#/$defs/count" },
+        "bytes_scanned": { "$ref": "#/$defs/count" },
+        "scan_truncated": { "type": "boolean" }
+      }
+    },
+    "detected_formats": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["rtcm3", "rinex", "nmea"] }
+    },
+    "primary_format": { "enum": ["rtcm3", "rinex", "nmea", "unknown"] },
+    "has_positioning_results": { "type": "boolean" },
+    "positioning_sources": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["nmea_gga", "rtcm_4074_receiver"] }
+    },
+    "formats": {
+      "type": "object",
+      "required": ["rtcm3", "rinex", "nmea"],
+      "additionalProperties": false,
+      "properties": {
+        "rtcm3": { "$ref": "#/$defs/rtcm3" },
+        "rinex": {
+          "type": "object",
+          "required": ["detected", "rinex_type"],
+          "additionalProperties": false,
+          "properties": {
+            "detected": { "type": "boolean" },
+            "rinex_type": { "$ref": "#/$defs/rinexType" }
+          }
+        },
+        "nmea": {
+          "type": "object",
+          "required": ["valid_sentences", "sentence_types", "has_gga", "has_rmc", "has_heading"],
+          "additionalProperties": false,
+          "properties": {
+            "valid_sentences": { "$ref": "#/$defs/count" },
+            "sentence_types": { "$ref": "#/$defs/nmeaSentenceTypes" },
+            "has_gga": { "type": "boolean" },
+            "has_rmc": { "type": "boolean" },
+            "has_heading": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "content_summary": { "$ref": "#/$defs/contentSummary" },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "countMap": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
+    "uniqueStrings": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string" }
+    },
+    "rtcmCountsByType": {
+      "$ref": "#/$defs/countMap",
+      "propertyNames": { "pattern": "^(0|[1-9][0-9]{0,3})$" }
+    },
+    "rtcm888Subtypes": {
+      "$ref": "#/$defs/countMap",
+      "propertyNames": { "pattern": "^888\\.(0|[1-9][0-9]?)$" }
+    },
+    "rtcm4074Subtypes": {
+      "$ref": "#/$defs/countMap",
+      "propertyNames": { "pattern": "^4074\\.0x[0-9A-F]{3}$" }
+    },
+    "rtcmContentTypes": {
+      "$ref": "#/$defs/uniqueStrings",
+      "items": {
+        "enum": [
+          "station_arp", "msm_observations", "legacy_observations", "ephemeris",
+          "ionosphere", "utc", "sbas_iono_grid", "bds_cnav_ephemeris",
+          "ppp_b2b", "rtcm_4001", "rtcm_4074", "standard_ssr", "other_rtcm"
+        ]
+      }
+    },
+    "rtcmStreamRole": { "enum": ["base_correction", "rover_or_mixed", "ssr_only", "unknown"] },
+    "rtcmStationIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 0, "maximum": 4095 }
+    },
+    "rinexType": { "enum": ["observation", "navigation", "unknown", null] },
+    "nmeaSentenceTypes": {
+      "$ref": "#/$defs/countMap",
+      "propertyNames": { "pattern": "^[A-Z0-9]{3,}$" }
+    },
+    "contentSummary": {
+      "type": "object",
+      "description": "Observed inventories for detected formats only.",
+      "additionalProperties": false,
+      "properties": {
+        "rtcm3": {
+          "type": "object",
+          "required": [
+            "stream_role", "station_ids", "mixed_stream_hint", "content_types", "counts_by_type", "rtcm_888_subtypes",
+            "rtcm_4074_subtypes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "stream_role": { "$ref": "#/$defs/rtcmStreamRole" },
+            "station_ids": { "$ref": "#/$defs/rtcmStationIds" },
+            "mixed_stream_hint": { "type": "boolean" },
+            "content_types": { "$ref": "#/$defs/rtcmContentTypes" },
+            "counts_by_type": { "$ref": "#/$defs/rtcmCountsByType" },
+            "rtcm_888_subtypes": { "$ref": "#/$defs/rtcm888Subtypes" },
+            "rtcm_4074_subtypes": { "$ref": "#/$defs/rtcm4074Subtypes" }
+          }
+        },
+        "rinex": {
+          "type": "object",
+          "required": ["rinex_type"],
+          "additionalProperties": false,
+          "properties": { "rinex_type": { "$ref": "#/$defs/rinexType" } }
+        },
+        "nmea": {
+          "type": "object",
+          "required": ["sentence_types"],
+          "additionalProperties": false,
+          "properties": { "sentence_types": { "$ref": "#/$defs/nmeaSentenceTypes" } }
+        }
+      }
+    },
+    "rtcm3": {
+      "type": "object",
+      "required": [
+        "valid_frames", "counts_by_type", "counts_by_category", "rtcm_888_subtypes", "rtcm_4074_subtypes", "station_ids",
+        "has_station_arp", "has_observations", "has_ephemeris", "has_ionosphere", "has_b2b",
+        "has_rtcm_4001", "has_standard_ssr", "stream_role", "mixed_stream_hint", "content_types"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "valid_frames": { "$ref": "#/$defs/count" },
+        "counts_by_type": { "$ref": "#/$defs/rtcmCountsByType" },
+        "rtcm_888_subtypes": { "$ref": "#/$defs/rtcm888Subtypes" },
+        "rtcm_4074_subtypes": { "$ref": "#/$defs/rtcm4074Subtypes" },
+        "content_types": { "$ref": "#/$defs/rtcmContentTypes" },
+        "station_ids": { "$ref": "#/$defs/rtcmStationIds" },
+        "counts_by_category": {
+          "type": "object",
+          "required": ["station_arp", "station_antenna", "msm_obs", "legacy_obs", "ephemeris", "ssr", "other"],
+          "additionalProperties": false,
+          "properties": {
+            "station_arp": { "$ref": "#/$defs/count" },
+            "station_antenna": { "$ref": "#/$defs/count" },
+            "msm_obs": { "$ref": "#/$defs/count" },
+            "legacy_obs": { "$ref": "#/$defs/count" },
+            "ephemeris": { "$ref": "#/$defs/count" },
+            "ssr": { "$ref": "#/$defs/count" },
+            "other": { "$ref": "#/$defs/count" }
+          }
+        },
+        "has_station_arp": { "type": "boolean" },
+        "has_observations": { "type": "boolean" },
+        "has_ephemeris": { "type": "boolean" },
+        "has_ionosphere": { "type": "boolean" },
+        "has_b2b": { "type": "boolean" },
+        "has_rtcm_4001": { "type": "boolean" },
+        "has_standard_ssr": { "type": "boolean" },
+        "stream_role": { "$ref": "#/$defs/rtcmStreamRole" },
+        "mixed_stream_hint": { "type": "boolean" }
+      }
+    }
+  }
+}

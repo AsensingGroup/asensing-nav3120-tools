@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/split-rtcm-output.schema.json",
+  "title": "RTCM stream split report",
+  "description": "Output of fae split-rtcm. Binary streams are written to the reported paths.",
+  "type": "object",
+  "required": ["schema_version", "status", "mode_requested", "mode_detected", "input", "outputs"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "status": {
+      "enum": ["ok", "no_split_data"],
+      "description": "ok means at least one classifiable RTCM3 frame was found. Raw rover bytes may be written with no_split_data."
+    },
+    "mode_requested": { "enum": ["auto", "msm4"] },
+    "mode_detected": {
+      "enum": ["msm4"],
+      "description": "Mode used for splitting."
+    },
+    "input": {
+      "type": "object",
+      "required": ["path", "size_bytes"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "size_bytes": { "$ref": "#/$defs/count", "description": "Bytes read from the input." }
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "required": ["base", "rover"],
+      "additionalProperties": false,
+      "properties": {
+        "base": { "$ref": "#/$defs/stream", "description": "Base RTCM3 frames." },
+        "rover": { "$ref": "#/$defs/stream", "description": "Rover RTCM3 frames and bytes outside recognized packets." }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outputs": {
+            "properties": {
+              "base": { "$ref": "#/$defs/noPackets" },
+              "rover": { "$ref": "#/$defs/noPackets" }
+            }
+          }
+        }
+      },
+      "then": { "properties": { "status": { "const": "no_split_data" } } },
+      "else": { "properties": { "status": { "const": "ok" } } }
+    }
+  ],
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "noPackets": { "properties": { "packets": { "const": 0 } } },
+    "emptyStream": { "const": { "path": null, "bytes": 0, "packets": 0 } },
+    "stream": {
+      "type": "object",
+      "required": ["path", "bytes", "packets"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": ["string", "null"], "minLength": 1, "description": "Null when the stream is empty." },
+        "bytes": { "$ref": "#/$defs/count", "description": "Number of bytes written." },
+        "packets": {
+          "$ref": "#/$defs/count",
+          "description": "Count of RTCM3 frames with a message type."
+        }
+      },
+      "if": { "properties": { "bytes": { "const": 0 } } },
+      "then": { "$ref": "#/$defs/emptyStream" },
+      "else": { "properties": { "path": { "type": "string" } } }
+    }
+  }
+}

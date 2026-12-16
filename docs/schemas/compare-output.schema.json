@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/compare-output.schema.json",
+  "title": "Primary and secondary track comparison",
+  "description": "Each primary fix is paired with its nearest secondary fix in the time tolerance. Distances are measured in the WGS84 local east, north and up frame at each matched primary fix.",
+  "type": "object",
+  "required": [
+    "schema_version", "status", "mode", "primary_path", "secondary_path", "primary_format", "secondary_format",
+    "primary_label", "secondary_label", "time_tolerance_s", "matched_epochs", "primary_epochs",
+    "secondary_epochs", "unmatched_primary_epochs", "unmatched_secondary_epochs", "horizontal_m", "vertical_m",
+    "quality_match_rate_pct", "truth_comparison"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "status": { "enum": ["ok", "no_matched_epochs"] },
+    "mode": { "enum": ["rtk", "ppp", "ort", null] },
+    "primary_path": { "type": "string" },
+    "secondary_path": { "type": "string" },
+    "primary_format": { "$ref": "#/$defs/positioning_format" },
+    "secondary_format": { "$ref": "#/$defs/positioning_format" },
+    "primary_label": { "type": "string" },
+    "secondary_label": { "type": "string" },
+    "time_tolerance_s": { "type": "number", "minimum": 0 },
+    "matched_epochs": { "$ref": "#/$defs/count", "description": "Number of matched primary fixes." },
+    "primary_epochs": { "$ref": "#/$defs/count" },
+    "secondary_epochs": { "$ref": "#/$defs/count" },
+    "unmatched_primary_epochs": { "$ref": "#/$defs/count" },
+    "unmatched_secondary_epochs": {
+      "$ref": "#/$defs/count",
+      "description": "Secondary fixes not paired to any primary fix. One secondary fix can match multiple primary fixes."
+    },
+    "horizontal_m": {
+      "type": "object",
+      "required": ["rms", "p50", "p68", "p95", "p99", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "rms": { "$ref": "#/$defs/distance" },
+        "p50": { "$ref": "#/$defs/distance" },
+        "p68": { "$ref": "#/$defs/distance" },
+        "p95": { "$ref": "#/$defs/distance" },
+        "p99": { "$ref": "#/$defs/distance" },
+        "max": { "$ref": "#/$defs/distance" }
+      }
+    },
+    "vertical_m": {
+      "type": "object",
+      "required": ["abs_rms", "p95", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "abs_rms": { "$ref": "#/$defs/distance" },
+        "p95": { "$ref": "#/$defs/distance" },
+        "max": { "$ref": "#/$defs/distance" }
+      }
+    },
+    "quality_match_rate_pct": {
+      "type": ["number", "null"], "minimum": 0, "maximum": 100,
+      "description": "Percentage of matched pairs with the same fix quality label; null when no pairs match."
+    },
+    "truth_comparison": {
+      "type": ["object", "null"],
+      "description": "Independent accuracy results and secondary minus primary differences, or null without truth.",
+      "required": ["primary", "secondary", "deltas"],
+      "additionalProperties": false,
+      "properties": {
+        "primary": { "type": "object", "$ref": "accuracy-output.schema.json" },
+        "secondary": { "type": "object", "$ref": "accuracy-output.schema.json" },
+        "deltas": {
+          "type": "object",
+          "required": ["horizontal_rms_m", "horizontal_p95_m", "horizontal_max_m", "vertical_rms_m"],
+          "additionalProperties": false,
+          "properties": {
+            "horizontal_rms_m": { "$ref": "#/$defs/delta" },
+            "horizontal_p95_m": { "$ref": "#/$defs/delta" },
+            "horizontal_max_m": { "$ref": "#/$defs/delta" },
+            "vertical_rms_m": { "$ref": "#/$defs/delta" },
+            "fixed_rate_valid_pct": {
+              "type": "number", "minimum": -100, "maximum": 100,
+              "description": "Fixed-rate difference in percentage points; omitted when either rate is unavailable."
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "distance": { "type": ["number", "null"], "minimum": 0 },
+    "delta": { "type": ["number", "null"] },
+    "positioning_format": { "enum": ["nmea", "rtcm_4074"] }
+  }
+}

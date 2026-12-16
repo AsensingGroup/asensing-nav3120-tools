@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/report-output.schema.json",
+  "title": "GNSS technical support handoff bundle",
+  "description": "Output of build_report_bundle, emitted by fae report --format json.",
+  "type": "object",
+  "required": ["schema_version", "case_id", "status", "needs_human", "checklist", "markdown"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "case_id": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Sanitized case identifier, or null if absent or empty after sanitization."
+    },
+    "status": { "enum": ["completed", "needs_human", "insufficient_data"] },
+    "needs_human": { "type": "boolean", "description": "True when status is not completed." },
+    "checklist": {
+      "type": "array",
+      "description": "Handoff items in report order. Readiness reflects the supplied evidence, not a filesystem check.",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["item", "ready", "detail"],
+        "additionalProperties": false,
+        "properties": {
+          "item": { "enum": ["问题描述", "原始数据", "证据", "对照实验", "未决项"] },
+          "ready": { "type": "boolean" },
+          "detail": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "markdown": { "type": "string", "minLength": 1, "description": "Rendered Chinese support summary." }
+  },
+  "if": { "properties": { "status": { "const": "completed" } } },
+  "then": { "properties": { "needs_human": { "const": false } } },
+  "else": { "properties": { "needs_human": { "const": true } } }
+}

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/plot-output.schema.json",
+  "title": "Positioning plot export summary",
+  "description": "JSON summary from fae plot or export_interactive_html. The HTML embeds all usable matched epochs with a reference, or all usable track epochs without a reference.",
+  "type": "object",
+  "required": [
+    "schema_version", "status", "has_truth", "mode", "input_path", "reference_path",
+    "html_path", "png_paths", "plotted_epochs", "total_epochs", "downsampled"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "status": { "enum": ["ok", "no_usable_points"] },
+    "has_truth": { "type": "boolean", "description": "A truth track or static reference was used." },
+    "mode": { "type": ["string", "null"] },
+    "input_path": { "type": "string", "minLength": 1 },
+    "reference_path": {
+      "type": ["string", "null"],
+      "description": "Truth track path; null for a static reference or a standalone track."
+    },
+    "html_path": { "type": "string", "description": "HTML output path, or an empty string for PNG-only output." },
+    "png_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "plotted_epochs": { "$ref": "#/$defs/count", "description": "Exact number of epochs in the plot series." },
+    "total_epochs": { "$ref": "#/$defs/count", "description": "Number of usable input epochs before matching." },
+    "downsampled": { "type": "boolean", "const": false }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "ok" } } },
+      "then": { "properties": { "plotted_epochs": { "minimum": 1 } } },
+      "else": { "properties": { "plotted_epochs": { "const": 0 } } }
+    },
+    {
+      "if": { "properties": { "has_truth": { "const": false } } },
+      "then": { "properties": { "reference_path": { "const": null } } }
+    }
+  ],
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 }
+  }
+}

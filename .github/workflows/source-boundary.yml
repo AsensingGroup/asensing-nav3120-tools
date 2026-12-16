@@ -1,0 +1,25 @@
+name: Source Boundary
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - develop
+
+jobs:
+  source-boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Lint undefined names and unused imports
+        run: |
+          python -m pip install --quiet ruff
+          ruff check --select F401,F821 --per-file-ignores "**/__init__.py:F401" fae fae_plot tests
+      - name: Test boundary scanner
+        run: python -m unittest discover -s tests -v
+      - name: Check repository boundary
+        run: python scripts/check_repository_boundary.py

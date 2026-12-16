@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/diagnose-output.schema.json",
+  "title": "First-line GNSS diagnosis",
+  "description": "Output of `python3 -m fae diagnose`. Findings describe reported phenomena, not their root causes.",
+  "type": "object",
+  "required": [
+    "schema_version", "status", "origin", "rule_summary", "findings",
+    "handoff_reasons", "data_quality", "limitations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.1" },
+    "status": {
+      "enum": ["completed", "needs_human", "insufficient_data"],
+      "description": "Completed means first-line evaluation finished, not that no fault exists."
+    },
+    "origin": { "$ref": "#/$defs/origin" },
+    "rule_summary": {
+      "type": "object",
+      "required": ["D01", "D02", "S01", "E01", "Q01"],
+      "additionalProperties": false,
+      "properties": {
+        "D01": { "$ref": "#/$defs/ruleResult" },
+        "D02": { "$ref": "#/$defs/ruleResult" },
+        "S01": { "$ref": "#/$defs/ruleResult" },
+        "E01": { "$ref": "#/$defs/ruleResult" },
+        "Q01": { "$ref": "#/$defs/ruleResult" }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    },
+    "handoff_reasons": { "$ref": "#/$defs/stringList" },
+    "data_quality": {
+      "type": "object",
+      "required": ["supplied_sources", "missing_inputs"],
+      "additionalProperties": false,
+      "properties": {
+        "supplied_sources": {
+          "$ref": "#/$defs/sourceList",
+          "description": "Explicit report arguments."
+        },
+        "missing_inputs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["gga", "rtcm"] },
+          "description": "Core reports that were not supplied. Optional signal, accuracy, ephemeris and compare reports are not listed here. A supplied but unusable report is not absent."
+        }
+      }
+    },
+    "limitations": { "$ref": "#/$defs/stringList" }
+  },
+  "$defs": {
+    "origin": { "enum": ["field_log"] },
+    "source": { "enum": ["gga", "rtcm", "signal", "accuracy", "ephemeris", "compare"] },
+    "sourceList": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/source" }
+    },
+    "ruleResult": { "enum": ["triggered", "not_triggered", "unknown"] },
+    "stringList": { "type": "array", "items": { "type": "string" } },
+    "observation": {
+      "type": "object",
+      "required": ["source", "field", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "$ref": "#/$defs/source" },
+        "field": {
+          "type": "string",
+          "description": "Field in the source report."
+        },
+        "value": { "description": "Reported value or fields used by the rule. For signal band low_cn0_ratio_pct, the value and threshold are expressed as fractions from 0 to 1." },
+        "threshold": { "type": "number", "description": "First-line threshold applied to the value." }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "code", "origin", "phenomenon", "certainty", "root_cause",
+        "evidence", "counter_evidence", "limitations"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "enum": ["D01", "D02", "S01", "E01", "Q01"] },
+        "origin": { "$ref": "#/$defs/origin" },
+        "phenomenon": { "type": "string" },
+        "certainty": {
+          "enum": ["confirmed", "probable", "unknown"],
+          "description": "Certainty applies only to the observed phenomenon."
+        },
+        "root_cause": { "const": "undetermined" },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/observation" }
+        },
+        "counter_evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/observation" },
+          "description": "Other evaluated checks that did not trigger this rule."
+        },
+        "limitations": { "$ref": "#/$defs/stringList" }
+      }
+    }
+  }
+}

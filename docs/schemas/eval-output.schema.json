@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/eval-output.schema.json",
+  "title": "Field test evaluation report",
+  "description": "Single-device evidence or a comparison of named field logs.",
+  "type": "object",
+  "if": { "required": ["devices"] },
+  "then": { "$ref": "#/$defs/comparison" },
+  "else": { "$ref": "#/$defs/device" },
+  "$defs": {
+    "version": { "const": "1.0" },
+    "mode": { "enum": ["rtk", "ppp", "ort"] },
+    "review": {
+      "type": "object",
+      "required": ["needs_review", "reasons"],
+      "additionalProperties": false,
+      "properties": {
+        "needs_review": { "type": "boolean" },
+        "reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "device": {
+      "type": "object",
+      "required": ["schema_version", "status", "mode", "device_name", "accuracy", "signal", "review"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": { "$ref": "#/$defs/version" },
+        "status": {
+          "enum": ["ok", "no_matched_epochs"],
+          "description": "Status of the accuracy report."
+        },
+        "mode": { "$ref": "#/$defs/mode" },
+        "device_name": { "type": "string" },
+        "accuracy": { "type": "object", "$ref": "accuracy-output.schema.json" },
+        "signal": {
+          "type": ["object", "null"],
+          "anyOf": [{ "$ref": "signal-output.schema.json" }, { "type": "null" }]
+        },
+        "review": { "$ref": "#/$defs/review" }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": ["schema_version", "mode", "scenes_path", "devices", "review"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": { "$ref": "#/$defs/version" },
+        "mode": { "$ref": "#/$defs/mode" },
+        "scenes_path": { "type": ["string", "null"] },
+        "devices": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/device" } },
+        "review": {
+          "$ref": "#/$defs/review",
+          "description": "needs_review is true if any device triggers a review condition; reasons identify their devices."
+        }
+      }
+    }
+  }
+}

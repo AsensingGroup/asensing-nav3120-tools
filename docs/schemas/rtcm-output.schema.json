@@ -1,0 +1,413 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/rtcm-output.schema.json",
+  "title": "RTCM3 analysis report",
+  "description": "Output of analyze_rtcm. Reports frame integrity, message inventory, station ARP coordinates, MSM coverage and per-station signal C/N0 for a binary input.",
+  "type": "object",
+  "required": ["schema_version", "status", "input", "messages", "timing", "gaps", "limitations", "station_arp", "msm_constellations", "msm_by_station", "rtcm_4074"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "description": "Version of this contract."
+    },
+    "status": {
+      "type": "string",
+      "description": "ok: at least one CRC-valid frame. crc_only_failures: no CRC-valid frame and at least one CRC mismatch. no_rtcm_found: neither condition applies.",
+      "enum": ["ok", "crc_only_failures", "no_rtcm_found"]
+    },
+    "input": {
+      "type": "object",
+      "description": "Frame candidate and byte accounting.",
+      "required": ["path", "size_bytes", "valid_frames", "crc_failures", "truncated_frames", "skipped_bytes", "station_ids"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "description": "Input path as given to the analyzer." },
+        "size_bytes": { "type": "integer", "minimum": 0, "description": "Bytes read from the input." },
+        "valid_frames": { "type": "integer", "minimum": 0, "description": "Complete frames with a matching CRC, including payloads too short to identify." },
+        "crc_failures": { "type": "integer", "minimum": 0, "description": "Complete candidates with zero reserved bits and a mismatching CRC." },
+        "truncated_frames": { "type": "integer", "minimum": 0, "description": "Candidates with an incomplete header, payload or CRC at end of input." },
+        "skipped_bytes": { "type": "integer", "minimum": 0, "description": "Bytes outside CRC-valid frames, including bytes discarded while resynchronizing." },
+        "station_ids": {
+          "type": "array",
+          "description": "Sorted unique station IDs decoded from messages 1005, 1006 and MSM.",
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 0, "maximum": 4095 }
+        }
+      }
+    },
+    "messages": {
+      "type": "object",
+      "description": "Classification by message type and RTCM 888 subtype in CRC-valid payloads; message contents are not fully decoded.",
+      "required": [
+        "counts_by_type", "counts_by_category", "rtcm_888_subtypes", "rtcm_4074_subtypes", "has_station_arp",
+        "has_observations", "has_ephemeris", "has_ionosphere", "stream_role", "mixed_stream_hint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "counts_by_type": {
+          "type": "object",
+          "description": "Counts keyed by decimal message type and emitted in numeric order.",
+          "propertyNames": { "pattern": "^(0|[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-5])$" },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "rtcm_888_subtypes": {
+          "type": "object",
+          "description": "Counts keyed by RTCM 888 subtype and emitted in numeric subtype order.",
+          "propertyNames": { "pattern": "^888\\.(0|[1-9][0-9]?)$" },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "rtcm_4074_subtypes": {
+          "type": "object",
+          "description": "Counts keyed by RTCM 4074 sub ID and emitted in numeric sub ID order; empty when no 4074 frames exist.",
+          "propertyNames": { "pattern": "^4074\\.0x[0-9A-F]{3}$" },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "counts_by_category": {
+          "type": "object",
+          "required": ["station_arp", "station_antenna", "msm_obs", "legacy_obs", "ephemeris", "ssr", "other"],
+          "additionalProperties": false,
+          "properties": {
+            "station_arp": { "type": "integer", "minimum": 0 },
+            "station_antenna": { "type": "integer", "minimum": 0 },
+            "msm_obs": { "type": "integer", "minimum": 0 },
+            "legacy_obs": { "type": "integer", "minimum": 0 },
+            "ephemeris": { "type": "integer", "minimum": 0 },
+            "ssr": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "SSR and related correction messages: 1057–1068, 1240–1270, 888.14 (B2b), and 4001 (proprietary). RTCM 888 with an unknown or unavailable subtype also counts as SSR."
+            },
+            "other": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "has_station_arp": { "type": "boolean", "description": "At least one station ARP message was identified." },
+        "has_observations": { "type": "boolean", "description": "At least one MSM or legacy observation message was identified." },
+        "has_ephemeris": { "type": "boolean", "description": "At least one ephemeris message was identified." },
+        "has_ionosphere": { "type": "boolean", "description": "At least one RTCM 888.11, 888.13, 888.14, or 4074 sub ID 0x0FB message was identified." },
+        "stream_role": {
+          "type": "string",
+          "enum": ["base_correction", "rover_or_mixed", "ssr_only", "unknown"],
+          "description": "Inventory-based classification in priority order: station ARP, MSM or legacy observations, SSR category messages, or none of those."
+        },
+        "mixed_stream_hint": {
+          "type": "boolean",
+          "description": "True if multiple station IDs were identified or both MSM4 and MSM7 frames were present."
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "description": "MSM coverage, interval, rollovers, and gaps use one constellation with valid epoch fields, in order of preference: GPS, BDS, Galileo, QZSS, SBAS, NavIC, GLONASS. Milliseconds are relative to the start of the week or day of the first epoch on the selected scale, with rollovers unwrapped and no calendar date assigned. Anomaly counters sum detections made independently within each constellation.",
+      "required": [
+        "time_scale",
+        "unique_epochs",
+        "start_ms",
+        "end_ms",
+        "duration_s",
+        "rollovers",
+        "duplicate_epochs",
+        "out_of_order_epochs",
+        "repeated_same_msg_epochs",
+        "interval_s",
+        "interval_source",
+        "gap_threshold_factor"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "time_scale": { "type": "string", "enum": ["gnss_tow_ms", "glonass_tod_ms", "unavailable"] },
+        "unique_epochs": { "type": "integer", "minimum": 0, "description": "Count of distinct unwrapped observation timestamps." },
+        "start_ms": { "type": ["integer", "null"], "description": "Earliest unwrapped epoch, null when there is none." },
+        "end_ms": { "type": ["integer", "null"], "description": "Latest unwrapped epoch, null when there is none." },
+        "duration_s": { "type": "number", "minimum": 0, "description": "Elapsed seconds between the earliest and latest epochs." },
+        "rollovers": { "type": "integer", "minimum": 0, "description": "Week or day boundaries crossed from the first epoch to the latest epoch." },
+        "duplicate_epochs": { "type": "integer", "minimum": 0, "description": "Timestamp groups revisited after a different epoch; consecutive equal timestamps form a single group." },
+        "out_of_order_epochs": { "type": "integer", "minimum": 0, "description": "Timestamp groups earlier than the latest epoch already seen, after rollover handling." },
+        "repeated_same_msg_epochs": { "type": "integer", "minimum": 0, "description": "Timed MSM frames whose previous frame of the same message type has the same unwrapped epoch and a clear multiple-message bit." },
+        "interval_s": { "type": ["number", "null"], "exclusiveMinimum": 0, "description": "Expected epoch interval in seconds, null when unavailable." },
+        "interval_source": {
+          "type": "string",
+          "description": "explicit: caller supplied. inferred: median of positive deltas between sorted distinct epochs. unavailable: no interval could be determined.",
+          "enum": ["explicit", "inferred", "unavailable"]
+        },
+        "gap_threshold_factor": { "type": "number", "exclusiveMinimum": 0, "description": "A gap must exceed both interval_s multiplied by this factor and interval_s plus 0.05 seconds." }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "description": "Intervals longer than the gap threshold, in chronological order on the selected time scale.",
+      "items": {
+        "type": "object",
+        "required": ["start_ms", "end_ms", "duration_s", "missing_epochs_estimate"],
+        "additionalProperties": false,
+        "properties": {
+          "start_ms": { "type": "integer", "description": "Epoch before the gap, in unwrapped milliseconds." },
+          "end_ms": { "type": "integer", "description": "Epoch after the gap, in unwrapped milliseconds." },
+          "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+          "missing_epochs_estimate": { "type": "integer", "minimum": 0, "description": "round(duration_s / interval_s) - 1, clamped to zero." }
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "string" },
+      "description": "Statements that must accompany the report, including the distinction between observation and receive time and the limits of frame integrity as evidence."
+    },
+    "station_arp": {
+      "type": ["object", "null"],
+      "description": "Station antenna reference point from the last decodable message 1005 or 1006. Null if neither message supplied a complete ARP payload.",
+      "required": ["message_type", "station_id", "ecef_m", "lla", "antenna_height_m", "frame_count", "position_changed"],
+      "additionalProperties": false,
+      "properties": {
+        "message_type": { "type": "integer", "enum": [1005, 1006] },
+        "station_id": { "type": "integer", "minimum": 0, "maximum": 4095 },
+        "ecef_m": {
+          "type": "object",
+          "description": "Earth-centered, Earth-fixed coordinates in metres (0.0001 m resolution).",
+          "required": ["x", "y", "z"],
+          "additionalProperties": false,
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "z": { "type": "number" }
+          }
+        },
+        "lla": {
+          "type": "object",
+          "description": "WGS84 geodetic coordinates of the ARP itself.",
+          "required": ["latitude_deg", "longitude_deg", "altitude_m"],
+          "additionalProperties": false,
+          "properties": {
+            "latitude_deg": { "type": "number", "minimum": -90, "maximum": 90, "description": "Latitude rounded to seven decimal places." },
+            "longitude_deg": { "type": "number", "minimum": -180, "maximum": 180, "description": "Longitude rounded to seven decimal places." },
+            "altitude_m": { "type": "number", "description": "Ellipsoidal height in metres rounded to four decimal places." }
+          }
+        },
+        "antenna_height_m": { "type": ["number", "null"], "minimum": 0, "maximum": 6.5535, "description": "Antenna height in metres carried by message 1006. Null for message 1005." },
+        "frame_count": { "type": "integer", "minimum": 1, "description": "Number of CRC-valid 1005 and 1006 frames with a complete ARP payload." },
+        "position_changed": { "type": "boolean", "description": "Whether any decoded ARP had a three-dimensional ECEF distance greater than 0.001 m from the first decoded ARP." }
+      }
+    },
+    "msm_constellations": {
+      "type": "object",
+      "description": "Coverage for constellations with at least one CRC-valid MSM frame, emitted in priority order: GPS, BDS, Galileo, QZSS, SBAS, NavIC, GLONASS.",
+      "propertyNames": { "enum": ["GPS", "BDS", "Galileo", "QZSS", "SBAS", "NavIC", "GLONASS"] },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["frame_count", "unique_epochs", "msm_types", "max_satellites", "mean_satellites"],
+        "additionalProperties": false,
+        "properties": {
+          "frame_count": { "type": "integer", "minimum": 1, "description": "Number of detected MSM frames in the constellation, even if an epoch or satellite mask is unavailable." },
+          "unique_epochs": { "type": "integer", "minimum": 0, "description": "Number of distinct unwrapped observation timestamps on this constellation's time scale." },
+          "msm_types": { "$ref": "#/$defs/msm_types" },
+          "max_satellites": { "type": ["integer", "null"], "minimum": 0, "maximum": 64, "description": "Maximum number of set bits in a complete 64-bit MSM satellite mask, or null if no frame supplied a complete mask." },
+          "mean_satellites": { "type": ["number", "null"], "minimum": 0, "maximum": 64, "description": "Mean number of set bits per complete 64-bit MSM satellite mask, rounded to two decimal places. Null if no frame supplied a complete mask." }
+        }
+      }
+    },
+    "msm_by_station": {
+      "type": "object",
+      "description": "Coverage for stations with at least one CRC-valid MSM frame with a decodable station ID, emitted in numeric station order.",
+      "propertyNames": { "pattern": "^(0|[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-5])$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["has_station_arp", "frame_count", "msm_types", "constellations", "signals"],
+        "additionalProperties": false,
+        "properties": {
+          "has_station_arp": { "type": "boolean", "description": "Whether the station ID was present in a CRC-valid message 1005 or 1006." },
+          "frame_count": { "type": "integer", "minimum": 1 },
+          "msm_types": { "$ref": "#/$defs/msm_types" },
+          "constellations": {
+            "type": "object",
+            "description": "Per-constellation coverage in order: GPS, BDS, Galileo, QZSS, SBAS, NavIC, GLONASS.",
+            "propertyNames": { "enum": ["GPS", "BDS", "Galileo", "QZSS", "SBAS", "NavIC", "GLONASS"] },
+            "additionalProperties": {
+              "type": "object",
+              "required": ["frame_count", "msm_types", "max_satellites", "mean_satellites"],
+              "additionalProperties": false,
+              "properties": {
+                "frame_count": { "type": "integer", "minimum": 1 },
+                "msm_types": { "$ref": "#/$defs/msm_types" },
+                "max_satellites": { "type": ["integer", "null"], "minimum": 0, "maximum": 64, "description": "Maximum satellite count across complete satellite masks, or null if unavailable." },
+                "mean_satellites": { "type": ["number", "null"], "minimum": 0, "maximum": 64, "description": "Mean satellite count across complete satellite masks, rounded to two decimals, or null if unavailable." }
+              }
+            }
+          },
+          "signals": {
+            "type": "object",
+            "description": "Nonzero C/N0 observations from length-valid MSM5–MSM7 payloads (MSM4 is treated as base/VRS correction data and excluded). Keys are constellation:signal_name, ordered by constellation priority then signal ID. Statistics are rounded to two decimals.",
+            "propertyNames": { "pattern": "^(GPS|BDS|Galileo|QZSS|SBAS|NavIC|GLONASS):[A-Za-z0-9_]+$" },
+            "additionalProperties": {
+              "type": "object",
+              "required": ["signal_id", "observation_count", "cn0_min_dbhz", "cn0_median_dbhz", "cn0_mean_dbhz", "cn0_max_dbhz", "low_cn0_ratio_pct"],
+              "additionalProperties": false,
+              "properties": {
+                "signal_id": { "type": "integer", "minimum": 1, "maximum": 32 },
+                "observation_count": { "type": "integer", "minimum": 1 },
+                "cn0_min_dbhz": { "type": "number", "exclusiveMinimum": 0, "maximum": 63.94 },
+                "cn0_median_dbhz": { "type": "number", "exclusiveMinimum": 0, "maximum": 63.94 },
+                "cn0_mean_dbhz": { "type": "number", "exclusiveMinimum": 0, "maximum": 63.94 },
+                "cn0_max_dbhz": { "type": "number", "exclusiveMinimum": 0, "maximum": 63.94 },
+                "low_cn0_ratio_pct": { "type": "number", "minimum": 0, "maximum": 100, "description": "Percentage of valid C/N0 observations below 30 dB-Hz, before rounding the observations." }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rtcm_4074": {
+      "type": ["object", "null"],
+      "description": "RTCM 4074 extended protocol summary; null when no 4074 frames are present. Each sub-report is null unless at least one frame of its sub ID decoded.",
+      "required": ["subtypes", "receiver_info", "hardware_status", "signal_info", "pps_status", "satellite_info", "aid_info"],
+      "additionalProperties": false,
+      "properties": {
+        "subtypes": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^0x[0-9A-F]{3}$" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["name", "frame_count", "decoded_count"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "enum": [
+                  "receiver_info", "signal_info", "tgd_isc_info", "ionosphere_info",
+                  "hardware_status", "pps_status", "satellite_info", "aid_info", "unknown"
+                ]
+              },
+              "frame_count": { "$ref": "#/$defs/frameCount" },
+              "decoded_count": { "$ref": "#/$defs/count" }
+            }
+          }
+        },
+        "receiver_info": {
+          "type": ["object", "null"],
+          "required": [
+            "frame_count", "quality_counts", "fixed_rate_all_percent", "sat_num_median", "hdop_p95",
+            "diff_age_p95_s", "e_acc_p95_m", "n_acc_p95_m", "u_acc_p95_m", "clk_err_median_ns"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "frame_count": { "$ref": "#/$defs/frameCount" },
+            "quality_counts": { "$ref": "#/$defs/countMap" },
+            "fixed_rate_all_percent": { "type": "number", "minimum": 0, "maximum": 100 },
+            "sat_num_median": { "$ref": "#/$defs/nullableNumber" },
+            "hdop_p95": { "$ref": "#/$defs/nullableNumber" },
+            "diff_age_p95_s": { "$ref": "#/$defs/nullableNumber" },
+            "e_acc_p95_m": { "$ref": "#/$defs/nullableNumber" },
+            "n_acc_p95_m": { "$ref": "#/$defs/nullableNumber" },
+            "u_acc_p95_m": { "$ref": "#/$defs/nullableNumber" },
+            "clk_err_median_ns": { "$ref": "#/$defs/nullableNumber" }
+          }
+        },
+        "hardware_status": {
+          "type": ["object", "null"],
+          "required": [
+            "frame_count", "antenna_interference_count", "rtc_fault_count", "pps_fault_count",
+            "imu_working_count", "agc_bands_db", "noise_signals"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "frame_count": { "$ref": "#/$defs/frameCount" },
+            "antenna_interference_count": { "$ref": "#/$defs/count" },
+            "rtc_fault_count": { "$ref": "#/$defs/count" },
+            "pps_fault_count": { "$ref": "#/$defs/count" },
+            "imu_working_count": { "$ref": "#/$defs/count" },
+            "agc_bands_db": { "$ref": "#/$defs/valueStats" },
+            "noise_signals": { "$ref": "#/$defs/valueStats" }
+          }
+        },
+        "signal_info": {
+          "type": ["object", "null"],
+          "required": [
+            "frame_count", "observation_count", "in_use_observation_count", "cn0_median_dbhz",
+            "low_cn0_ratio_pct", "pr_residual_p95_m"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "frame_count": { "$ref": "#/$defs/frameCount" },
+            "observation_count": { "$ref": "#/$defs/count" },
+            "in_use_observation_count": { "$ref": "#/$defs/count" },
+            "cn0_median_dbhz": { "$ref": "#/$defs/nullableNumber" },
+            "low_cn0_ratio_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "pr_residual_p95_m": { "$ref": "#/$defs/nullableNumber" }
+          }
+        },
+        "pps_status": {
+          "type": ["object", "null"],
+          "required": ["frame_count", "sync_counts", "time_err_abs_p95_ns"],
+          "additionalProperties": false,
+          "properties": {
+            "frame_count": { "$ref": "#/$defs/frameCount" },
+            "sync_counts": { "$ref": "#/$defs/countMap" },
+            "time_err_abs_p95_ns": { "$ref": "#/$defs/nullableNumber" }
+          }
+        },
+        "satellite_info": {
+          "type": ["object", "null"],
+          "required": ["frame_count", "sat_record_count", "unhealthy_count", "ephemeris_source_counts"],
+          "additionalProperties": false,
+          "properties": {
+            "frame_count": { "$ref": "#/$defs/frameCount" },
+            "sat_record_count": { "$ref": "#/$defs/count" },
+            "unhealthy_count": { "$ref": "#/$defs/count" },
+            "ephemeris_source_counts": { "$ref": "#/$defs/countMap" }
+          }
+        },
+        "aid_info": {
+          "type": ["object", "null"],
+          "required": ["frame_count", "valid_time_aid_count", "valid_pos_aid_count", "delta_time_p95_ms"],
+          "additionalProperties": false,
+          "properties": {
+            "frame_count": { "$ref": "#/$defs/frameCount" },
+            "valid_time_aid_count": { "$ref": "#/$defs/count" },
+            "valid_pos_aid_count": { "$ref": "#/$defs/count" },
+            "delta_time_p95_ms": { "$ref": "#/$defs/nullableNumber" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {    "nullableNumber": { "type": ["number", "null"] },
+    "countMap": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
+    "valueStats": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["count", "min", "median", "max"],
+        "additionalProperties": false,
+        "properties": {
+          "count": { "type": "integer", "minimum": 1 },
+          "min": { "type": "number" },
+          "median": { "type": "number" },
+          "max": { "type": "number" }
+        }
+      }
+    },
+    "frameCount": { "type": "integer", "minimum": 1 },
+    "count": { "type": "integer", "minimum": 0 },
+    "msm_types": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Distinct observed MSM message types in numeric order.",
+      "items": {
+        "type": "integer",
+        "enum": [
+          1071, 1072, 1073, 1074, 1075, 1076, 1077,
+          1081, 1082, 1083, 1084, 1085, 1086, 1087,
+          1091, 1092, 1093, 1094, 1095, 1096, 1097,
+          1101, 1102, 1103, 1104, 1105, 1106, 1107,
+          1111, 1112, 1113, 1114, 1115, 1116, 1117,
+          1121, 1122, 1123, 1124, 1125, 1126, 1127,
+          1131, 1132, 1133, 1134, 1135, 1136, 1137
+        ]
+      }
+    }
+  }
+}

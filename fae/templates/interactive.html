@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0 auto; max-width: 1440px; padding: 1.25rem; color: #17283d;
+         background: #edf2f7; font: 15px system-ui, sans-serif; }
+  h1, h2, p { margin: 0 0 .65rem; }
+  h2 { font-size: 1.12rem; }
+  #paths { overflow-wrap: anywhere; color: #425570; }
+  #cards, #panels { display: grid; gap: .75rem; margin-block: 1rem; }
+  #cards { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
+  #panels { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
+  article, .card { min-width: 0; background: white; border-radius: .6rem; padding: .8rem; }
+  .card small, .hint { color: #425570; display: block; }
+  .card strong { display: block; margin-top: .25rem; }
+  .legend { display: flex; flex-wrap: wrap; gap: .25rem .75rem; align-items: center;
+            min-height: 1.65rem; font-size: .85rem; }
+  .legend label { display: inline-flex; gap: .25rem; align-items: center; }
+  .swatch { display: inline-block; vertical-align: middle; width: .75rem; height: .75rem;
+            border-radius: 2px; margin-right: .25rem; }
+  .swatch.dashed { height: 0; border-top: 2px dashed #283244; border-radius: 0; }
+  .plot { position: relative; }
+  canvas { width: 100%; height: 310px; display: block; }
+  #fix { height: 365px; }
+  #error, #fix { touch-action: none; }
+  .cursor-x, .cursor-y, .marker { position: absolute; pointer-events: none; }
+  .cursor-x { border-left: 1px dashed #2e405b; }
+  .cursor-y { border-top: 1px dashed #2e405b; }
+  .marker { border: 2px solid #14243c; border-radius: 50%; width: 12px; height: 12px;
+            transform: translate(-50%, -50%); }
+  #tooltip { position: fixed; z-index: 1; pointer-events: none; max-width: 95vw;
+             background: #17283d; color: white; padding: .6rem .8rem; border-radius: .4rem;
+             font: 12px ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{title}</h1>
+  <p id="paths"></p>
+  <div id="cards"></div>
+  <p id="empty" hidden>No usable epochs to plot.</p>
+  <p id="unsupported-browser" role="alert" hidden>
+    This browser does not support gzip decompression. Open this report in a current browser.
+  </p>
+</header>
+<main id="panels" hidden>
+  <article id="errors" hidden>
+    <h2>Error time series</h2>
+    <div id="error-legend" class="legend"></div>
+    <small class="hint">Scroll to zoom in time, drag to pan, double-click to reset.</small>
+    <div class="plot"><canvas id="error" aria-label="Error time series"></canvas></div>
+  </article>
+  <article>
+    <h2>2D local ENU trajectory</h2>
+    <div id="track-legend" class="legend"></div>
+    <div class="plot"><canvas id="track" aria-label="Local ENU trajectory"></canvas></div>
+  </article>
+  <article id="distribution" hidden>
+    <h2>Error CDF</h2>
+    <div id="cdf-legend" class="legend"></div>
+    <div class="plot"><canvas id="cdf" aria-label="Cumulative error distribution"></canvas></div>
+  </article>
+  <article>
+    <h2>Fix quality and satellite observations</h2>
+    <div id="fix-legend" class="legend"></div>
+    <small class="hint">Scroll to zoom in time, drag to pan, double-click to reset.</small>
+    <div class="plot"><canvas id="fix" aria-label="Fix quality and satellites or epoch interval"></canvas></div>
+  </article>
+</main>
+<div id="tooltip" hidden></div>
+<script>
+"use strict";
+const PAYLOAD_GZIP_B64 = "{payload}";
+const element = id => document.getElementById(id);
+
+async function bootstrap() {
+  if (typeof DecompressionStream !== "function") {
+    element("unsupported-browser").hidden = false;
+    return;
+  }
+  const bytes = Uint8Array.from(atob(PAYLOAD_GZIP_B64), character => character.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const dataset = await new Response(stream).json();
+  element("panels").hidden = false;
+  renderPlots(dataset);
+}
+
+function renderPlots(dataset) {
+  const series = dataset.series;
+  const times = series.time_s;
+  const pointCount = times.length;
+  const qualityColors = new Map([
+    ["rtk_fixed", "#15803d"], ["rtk_float", "#b46508"], ["dgps", "#0891b2"],
+    ["differential", "#0891b2"], ["single", "#c93434"], ["single_point", "#c93434"]
+  ]);
+  const qualityLabels = new Map([
+    ["invalid", "Invalid (0)"], ["single", "Single (1)"], ["single_point", "Single (1)"],
+    ["dgps", "Differential (2)"], ["differential", "Differential (2)"],
+    ["rtk_fixed", "Fixed (4)"], ["rtk_float", "Float (5)"],
+    ["estimated_dr", "INS/DR (6)"], ["dead_reckoning", "INS/DR (6)"]
+  ]);
+  const colorForQuality = quality => qualityColors.get(quality) ?? "#697586";
+  const labelForQuality = quality => qualityLabels.get(quality) ?? quality;
+  const errorCurves = [
+    {key: "horizontal_m", name: "Horizontal", unit: "m", color: "#1761b0", active: true},
+    {key: "vertical_m", name: "|Vertical|", unit: "m", color: "#aa423b", active: true},
+    {key: "along_track_m", name: "|Along-track|", unit: "m", color: "#168069", active: false},
+    {key: "cross_track_m", name: "|Cross-track|", unit: "m", color: "#8a45b1", active: false},
+    {key: "speed_mps", name: "|Speed|", unit: "m/s", color: "#a46200", active: false},
+    {key: "heading_deg", name: "|Heading|", unit: "deg", color: "#5c6577", active: false}
+  ];
+  const counts = new Map();
+  for (const quality of series.quality) counts.set(quality, (counts.get(quality) ?? 0) + 1);
+  const qualities = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
+  const qualityIndices = new Map(qualities.map(quality => [quality, []]));
+  for (let i = 0; i < pointCount; i++) qualityIndices.get(series.quality[i]).push(i);
+  const tooltip = element("tooltip");
+  let hover = null;
+  let framePending = false;
+  const panels = [];
+  const dirtyPanels = new Set();
+
+  function card(label, value) {
+    const node = document.createElement("div");
+    node.className = "card";
+    const name = document.createElement("small");
+    name.textContent = label;
+    const content = document.createElement("strong");
+    content.textContent = value ?? "—";
+    node.append(name, content);
+    element("cards").append(node);
+  }
+
+  function legend(container, label, color, curve = null) {
+    const entry = document.createElement(curve ? "label" : "span");
+    if (curve) {
+      const control = document.createElement("input");
+      control.type = "checkbox";
+      control.checked = curve.active;
+      control.addEventListener("change", () => { curve.active = control.checked; redraw("error"); });
+      entry.append(control);
+    }
+    const swatch = document.createElement("span");
+    swatch.className = color ? "swatch" : "swatch dashed";
+    if (color) swatch.style.background = color;
+    entry.append(swatch, document.createTextNode(label));
+    element(container).append(entry);
+  }
+
+  element("paths").textContent = dataset.input_path + (dataset.reference_path
+    ? " | Reference: " + dataset.reference_path : dataset.has_truth ? " | Static reference" : "");
+  element("empty").hidden = pointCount !== 0;
+  card("Mode", dataset.mode);
+  card("Matched / total epochs", `${dataset.matched_epochs} / ${dataset.total_epochs}`);
+  const horizontal = dataset.summary?.overall?.horizontal_m;
+  const vertical = dataset.summary?.overall?.vertical_abs_m;
+  const withMeters = value => value == null ? null : `${value} m`;
+  if (dataset.has_truth) {
+    for (const [label, key] of [["RMS", "rms"], ["1σ", "sigma1"], ["2σ", "sigma2"],
+                                ["3σ", "sigma3"], ["Max", "max"]]) {
+      card(`Horizontal ${label}`, withMeters(horizontal?.[key]));
+    }
+    card("|Vertical| RMS", withMeters(vertical?.rms));
+    card("|Vertical| 2σ", withMeters(vertical?.sigma2));
+  }
+  const fixedCount = counts.get("rtk_fixed") ?? 0;
+  const fixedRate = dataset.summary?.mode_metrics?.fixed_rate_pct ??
+    (pointCount ? 100 * fixedCount / pointCount : null);
+  card("Fixed rate", fixedRate == null ? null : `${Number(fixedRate.toFixed(3))}%`);
+  for (const quality of qualities) {
+    const count = counts.get(quality);
+    const label = labelForQuality(quality);
+    legend("track-legend", label, colorForQuality(quality));
+    legend("fix-legend", `${label}: ${count} (${(100 * count / pointCount).toFixed(1)}%)`,
+      colorForQuality(quality));
+  }
+  if (dataset.has_truth) {
+    element("errors").hidden = element("distribution").hidden = false;
+    for (const curve of errorCurves) legend("error-legend", `${curve.name} (${curve.unit})`, curve.color, curve);
+    legend("track-legend", "Reference", null);
+    legend("cdf-legend", "Horizontal", errorCurves[0].color);
+    legend("cdf-legend", "|Vertical|", errorCurves[1].color);
+    legend("cdf-legend", "1σ / 2σ / 3σ", null);
+  }
+
+  function extent(columns, first = 0, end = pointCount, includeZero = false) {
+    let low = includeZero ? 0 : Infinity;
+    let high = includeZero ? 0 : -Infinity;
+    for (const values of columns) {
+      if (!values) continue;
+      for (let i = first; i < end; i++) {
+        const value = values[i];
+        if (Number.isFinite(value)) {
+          low = Math.min(low, value);
+          high = Math.max(high, value);
+        }
+      }
+    }
+    if (low > high) return [0, 1];
+    if (low === high) return includeZero ? [low, high + 1] : [low - 0.5, high + 0.5];
+    return [low, high];
+  }
+
+  function labelNumber(value) {
+    return Number(value.toPrecision(4)).toString();
+  }
+
+  function chart(ctx, left, top, width, height, xBounds, yBounds, xLabel, yLabel,
+                 xFormatter = labelNumber, yFormatter = labelNumber) {
+    const right = left + width;
+    const bottom = top + height;
+    const x = value => left + (value - xBounds[0]) / (xBounds[1] - xBounds[0]) * width;
+    const y = value => bottom - (value - yBounds[0]) / (yBounds[1] - yBounds[0]) * height;
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillStyle = "#425570";
+    ctx.strokeStyle = "#dbe4ed";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let tick = 0; tick <= 4; tick++) {
+      const ratio = tick / 4;
+      const px = left + ratio * width;
+      const py = bottom - ratio * height;
+      ctx.moveTo(px, top); ctx.lineTo(px, bottom);
+      ctx.moveTo(left, py); ctx.lineTo(right, py);
+      if (xFormatter) {
+        ctx.textAlign = "center";
+        ctx.fillText(xFormatter(xBounds[0] + ratio * (xBounds[1] - xBounds[0])), px, bottom + 15);
+      }
+      ctx.textAlign = "right";
+      ctx.fillText(yFormatter(yBounds[0] + ratio * (yBounds[1] - yBounds[0])), left - 5, py + 4);
+    }
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.fillText(xLabel, left + width / 2, bottom + 32);
+    ctx.save();
+    ctx.translate(12, top + height / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(yLabel, 0, 0);
+    ctx.restore();
+    return {
+      x, y, left, right, top, bottom,
+      contains: (px, py) => left <= px && px <= right && top <= py && py <= bottom,
+      clip: () => { ctx.beginPath(); ctx.rect(left, top, width, height); ctx.clip(); }
+    };
+  }
+
+  function drawLines(ctx, axes, xs, ys, color, start = 0, end = xs.length) {
+    if (!ys) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    let connected = false;
+    for (let i = start; i < end; i++) {
+      if (!Number.isFinite(ys[i])) { connected = false; continue; }
+      const x = axes.x(xs[i]), y = axes.y(ys[i]);
+      if (connected) ctx.lineTo(x, y);
+      else { ctx.moveTo(x, y); ctx.lineTo(x + 0.01, y); }
+      connected = true;
+    }
+    ctx.stroke();
+  }
+
+  function overlay(panel, className) {
+    const node = document.createElement("div");
+    node.className = className;
+    node.hidden = true;
+    panel.canvas.parentNode.append(node);
+    return node;
+  }
+
+  function setOverlay(node, x, y, width, height) {
+    node.hidden = false;
+    node.style.left = `${x}px`;
+    node.style.top = `${y}px`;
+    if (width != null) node.style.width = `${width}px`;
+    if (height != null) node.style.height = `${height}px`;
+  }
+
+  function updateHover() {
+    for (const panel of panels) {
+      for (const node of [panel.cursorX, panel.cursorY, panel.marker]) if (node) node.hidden = true;
+      if (!hover || !panel.axes) continue;
+      const i = hover.index, axes = panel.axes;
+      if (panel.canvas.id === "track") {
+        setOverlay(panel.marker, axes.x(series.east_m[i]), axes.y(series.north_m[i]));
+      } else if (panel.cursorX) {
+        const x = axes.x(times[i]);
+        if (x < axes.left || x > axes.right) continue;
+        setOverlay(panel.cursorX, x, axes.top, null, axes.bottom - axes.top);
+        if (hover.panel === panel && hover.y >= axes.top && hover.y <= axes.bottom) {
+          setOverlay(panel.cursorY, axes.left, hover.y, axes.right - axes.left, null);
+        }
+      }
+    }
+  }
+
+  function redraw(...ids) {
+    for (const panel of panels) {
+      if (!ids.length || ids.includes(panel.canvas.id)) dirtyPanels.add(panel);
+    }
+    if (framePending) return;
+    framePending = true;
+    requestAnimationFrame(() => {
+      framePending = false;
+      for (const panel of dirtyPanels) {
+        const {canvas, ctx, paint} = panel;
+        const {width, height} = canvas.getBoundingClientRect();
+        if (width < 125 || height === 0) continue;
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        panel.axes = paint(ctx, width, height);
+      }
+      dirtyPanels.clear();
+      updateHover();
+    });
+  }
+
+  const resizeObserver = new ResizeObserver(() => redraw());
+  function addPanel(id, paint) {
+    const canvas = element(id);
+    const panel = {canvas, ctx: canvas.getContext("2d"), paint};
+    panels.push(panel);
+    resizeObserver.observe(canvas);
+    return panel;
+  }
+
+  const initialTime = times[0] ?? 0;
+  const endTime = times[pointCount - 1] ?? initialTime;
+  const fullTime = endTime > initialTime ? [initialTime, endTime] : [initialTime - 0.5, initialTime + 0.5];
+  let timeWindow = fullTime;
+  const formatElapsed = value => Number((value - initialTime).toFixed(3)).toString();
+
+  function boundIndex(values, value, includeEqual = false) {
+    let first = 0, end = values.length;
+    while (first < end) {
+      const mid = Math.floor((first + end) / 2);
+      if (values[mid] < value || (includeEqual && values[mid] === value)) first = mid + 1;
+      else end = mid;
+    }
+    return first;
+  }
+
+  function nearestEpoch(value) {
+    const end = boundIndex(times, value);
+    if (end === 0) return 0;
+    if (end === pointCount) return end - 1;
+    return value - times[end - 1] <= times[end] - value ? end - 1 : end;
+  }
+
+  function visibleEpochs() {
+    return [
+      Math.max(0, boundIndex(times, timeWindow[0]) - 1),
+      Math.min(pointCount, boundIndex(times, timeWindow[1], true) + 1)
+    ];
+  }
+
+  function showEpoch(panel, index, event, y) {
+    hover = {index, panel, y};
+    const rows = [
+      `UTC: ${series.utc[index]}`, `Quality: ${series.quality[index]}`,
+      `Satellites: ${series.satellite_count[index] ?? "—"}`
+    ];
+    if (dataset.has_truth) {
+      for (const curve of errorCurves) {
+        const value = series[curve.key]?.[index];
+        rows.push(`${curve.name}: ${value == null ? "—" : `${value} ${curve.unit}`}`);
+      }
+    }
+    if (panel.canvas.id === "fix" && !hasSatelliteCounts) {
+      const interval = observations[index];
+      rows.push(`Epoch interval: ${interval == null ? "—" : `${interval} s`}`);
+    }
+    showTooltip(event, rows);
+    updateHover();
+  }
+
+  function showTooltip(event, rows) {
+    tooltip.textContent = rows.join("\n");
+    tooltip.hidden = false;
+    tooltip.style.left = `${Math.max(0, Math.min(event.clientX + 14, window.innerWidth - tooltip.offsetWidth - 8))}px`;
+    tooltip.style.top = `${Math.max(0, Math.min(event.clientY + 14, window.innerHeight - tooltip.offsetHeight - 8))}px`;
+  }
+
+  function hideEpoch() {
+    hover = null;
+    tooltip.hidden = true;
+    updateHover();
+  }
+
+  function setTimeWindow(left, span) {
+    const maxSpan = fullTime[1] - fullTime[0];
+    span = Math.min(maxSpan, Math.max(Math.min(0.001, maxSpan), span));
+    left = Math.max(fullTime[0], Math.min(fullTime[1] - span, left));
+    timeWindow = [left, left + span];
+    redraw("error", "fix");
+  }
+
+  function localPointer(canvas, event) {
+    const bounds = canvas.getBoundingClientRect();
+    return [event.clientX - bounds.left, event.clientY - bounds.top];
+  }
+
+  function enableTimeInteraction(panel) {
+    const {canvas} = panel;
+    panel.cursorX = overlay(panel, "cursor-x");
+    panel.cursorY = overlay(panel, "cursor-y");
+    let drag = null;
+    const fraction = x => (x - panel.axes.left) / (panel.axes.right - panel.axes.left);
+    canvas.addEventListener("wheel", event => {
+      const [x, y] = localPointer(canvas, event);
+      if (pointCount < 2 || !panel.axes?.contains(x, y) || !event.deltaY) return;
+      event.preventDefault();
+      const span = timeWindow[1] - timeWindow[0];
+      const next = span * (event.deltaY < 0 ? 0.8 : 1.25);
+      const offset = fraction(x) * (span - next);
+      hideEpoch();
+      setTimeWindow(timeWindow[0] + offset, next);
+    }, {passive: false});
+    canvas.addEventListener("pointerdown", event => {
+      const [x, y] = localPointer(canvas, event);
+      if (event.button !== 0 || drag || pointCount < 2 || !panel.axes?.contains(x, y)) return;
+      drag = {id: event.pointerId, start: fraction(x), left: timeWindow[0], span: timeWindow[1] - timeWindow[0]};
+      canvas.setPointerCapture(event.pointerId);
+      hideEpoch();
+    });
+    canvas.addEventListener("pointermove", event => {
+      const [x, y] = localPointer(canvas, event);
+      if (drag?.id === event.pointerId) {
+        setTimeWindow(drag.left + (drag.start - fraction(x)) * drag.span, drag.span);
+      } else if (pointCount && panel.axes?.contains(x, y)) {
+        showEpoch(panel, nearestEpoch(timeWindow[0] + fraction(x) * (timeWindow[1] - timeWindow[0])), event, y);
+      } else hideEpoch();
+    });
+    canvas.addEventListener("lostpointercapture", () => { drag = null; });
+    canvas.addEventListener("pointerleave", hideEpoch);
+    canvas.addEventListener("dblclick", () => {
+      timeWindow = fullTime;
+      hideEpoch();
+      redraw("error", "fix");
+    });
+  }
+
+  if (dataset.has_truth) {
+    const errors = addPanel("error", (ctx, width, height) => {
+      const active = errorCurves.filter(curve => curve.active);
+      const [start, end] = visibleEpochs();
+      const [, maxError] = extent(active.map(curve => series[curve.key]), start, end, true);
+      const axes = chart(ctx, 55, 16, width - 81, height - 57, timeWindow, [0, maxError],
+        "Time from first plotted epoch (s)", "Absolute error (legend units)", formatElapsed);
+      ctx.save(); axes.clip();
+      for (const curve of active) drawLines(ctx, axes, times, series[curve.key], curve.color, start, end);
+      ctx.restore();
+      return axes;
+    });
+    enableTimeInteraction(errors);
+  }
+
+  const eastBounds = extent([series.east_m, series.ref_east_m]);
+  const northBounds = extent([series.north_m, series.ref_north_m]);
+  const track = addPanel("track", (ctx, width, height) => {
+    const plotWidth = width - 81, plotHeight = height - 57;
+    const centerEast = (eastBounds[0] + eastBounds[1]) / 2;
+    const centerNorth = (northBounds[0] + northBounds[1]) / 2;
+    const metersPerPixel = 1.08 * Math.max(
+      (eastBounds[1] - eastBounds[0]) / plotWidth, (northBounds[1] - northBounds[0]) / plotHeight
+    );
+    const halfEast = plotWidth * metersPerPixel / 2, halfNorth = plotHeight * metersPerPixel / 2;
+    const axes = chart(ctx, 55, 16, plotWidth, plotHeight,
+      [centerEast - halfEast, centerEast + halfEast], [centerNorth - halfNorth, centerNorth + halfNorth],
+      "East (m)", "North (m)");
+    drawLines(ctx, axes, series.east_m, series.north_m, "#c8d1dd");
+    for (const [quality, indices] of qualityIndices) {
+      ctx.fillStyle = colorForQuality(quality);
+      for (const i of indices) {
+        ctx.fillRect(axes.x(series.east_m[i]) - 1.5, axes.y(series.north_m[i]) - 1.5, 3, 3);
+      }
+    }
+    if (dataset.has_truth) {
+      ctx.setLineDash([6, 4]);
+      drawLines(ctx, axes, series.ref_east_m, series.ref_north_m, "#283244");
+      ctx.setLineDash([]);
+    }
+    return axes;
+  });
+  track.marker = overlay(track, "marker");
+  track.canvas.addEventListener("pointermove", event => {
+    const [x, y] = localPointer(track.canvas, event);
+    const axes = track.axes;
+    if (!pointCount || !axes?.contains(x, y)) { hideEpoch(); return; }
+    let index = 0, squaredDistance = Infinity;
+    for (let i = 0; i < pointCount; i++) {
+      const distance = (x - axes.x(series.east_m[i])) ** 2 + (y - axes.y(series.north_m[i])) ** 2;
+      if (distance < squaredDistance) { squaredDistance = distance; index = i; }
+    }
+    showEpoch(track, index, event, y);
+  });
+  track.canvas.addEventListener("pointerleave", hideEpoch);
+
+  if (dataset.has_truth) {
+    const cdfCurves = errorCurves.slice(0, 2).map(curve => ({
+      color: curve.color, values: (series[curve.key] ?? []).filter(Number.isFinite).sort((a, b) => a - b)
+    }));
+    const maxError = Math.max(0, ...cdfCurves.map(({values}) => values.at(-1) ?? 0)) || 1;
+    const cdf = addPanel("cdf", (ctx, width, height) => {
+      const axes = chart(ctx, 55, 16, width - 81, height - 57, [0, maxError], [0, 100],
+        "Absolute error (m)", "Cumulative epochs (%)");
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = "#66758b";
+      ctx.fillStyle = "#425570";
+      ctx.textAlign = "right";
+      for (const [sigma, percent] of [[1, 68.27], [2, 95.44], [3, 99.74]]) {
+        const y = axes.y(percent);
+        ctx.beginPath(); ctx.moveTo(axes.left, y); ctx.lineTo(axes.right, y); ctx.stroke();
+        const labelX = sigma === 2 ? axes.right - 81 : axes.right - 4;
+        ctx.fillText(`${sigma}σ (${percent}%)`, labelX, y + (sigma === 3 ? 11 : -3));
+      }
+      ctx.setLineDash([]);
+      for (const {color, values} of cdfCurves) {
+        if (!values.length) continue;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(axes.x(0), axes.y(0));
+        for (let i = 0; i < values.length; i++) {
+          const x = axes.x(values[i]);
+          ctx.lineTo(x, axes.y(100 * i / values.length));
+          ctx.lineTo(x, axes.y(100 * (i + 1) / values.length));
+        }
+        ctx.lineTo(axes.right, axes.y(100));
+        ctx.stroke();
+      }
+      ctx.restore();
+      return axes;
+    });
+    const cursor = overlay(cdf, "cursor-x");
+    function hideCdfTooltip() {
+      cursor.hidden = true;
+      tooltip.hidden = true;
+    }
+    cdf.canvas.addEventListener("pointermove", event => {
+      const [x, y] = localPointer(cdf.canvas, event);
+      const axes = cdf.axes;
+      if (!pointCount || !axes?.contains(x, y)) { hideCdfTooltip(); return; }
+      const threshold = maxError * (x - axes.left) / (axes.right - axes.left);
+      const rows = [`Absolute error: ${labelNumber(threshold)} m`];
+      for (const [i, {values}] of cdfCurves.entries()) {
+        const cumulative = boundIndex(values, threshold, true);
+        rows.push(`${i === 0 ? "Horizontal" : "|Vertical|"}: ${cumulative} / ${values.length} epochs`);
+      }
+      setOverlay(cursor, x, axes.top, null, axes.bottom - axes.top);
+      showTooltip(event, rows);
+    });
+    cdf.canvas.addEventListener("pointerleave", hideCdfTooltip);
+  }
+
+  const hasSatelliteCounts = series.satellite_count.some(Number.isFinite);
+  const observations = hasSatelliteCounts ? series.satellite_count
+    : times.map((time, i) => i ? time - times[i - 1] : null);
+  const fixes = addPanel("fix", (ctx, width, height) => {
+    const barAxes = chart(ctx, 55, 16, width - 81, 92, [0, qualities.length || 1],
+      [0, counts.get(qualities[0]) || 1], "", "Fix epochs", null);
+    for (let i = 0; i < qualities.length; i++) {
+      const quality = qualities[i], y = barAxes.y(counts.get(quality));
+      ctx.fillStyle = colorForQuality(quality);
+      ctx.fillRect(barAxes.x(i + 0.15), y, barAxes.x(i + 0.85) - barAxes.x(i + 0.15), barAxes.bottom - y);
+    }
+    const [start, end] = visibleEpochs();
+    const yBounds = extent([observations], start, end, true);
+    const axes = chart(ctx, 55, 140, width - 81, height - 181, timeWindow, yBounds,
+      "Time from first plotted epoch (s)", hasSatelliteCounts ? "Satellites" : "Epoch interval (s)", formatElapsed);
+    ctx.save(); axes.clip();
+    drawLines(ctx, axes, times, observations, "#1761b0", start, end);
+    ctx.restore();
+    return axes;
+  });
+  enableTimeInteraction(fixes);
+  redraw();
+}
+
+bootstrap();
+</script>
+</body>
+</html>

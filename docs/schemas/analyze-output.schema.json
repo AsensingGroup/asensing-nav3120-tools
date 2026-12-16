@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AsensingGroup/asensing-nav3120-tools/docs/schemas/analyze-output.schema.json",
+  "title": "GGA analysis report",
+  "description": "Output of `python -m fae analyze --gga <file>`. Times are seconds-of-day derived from the NMEA UTC field; the report never invents calendar dates. No absolute accuracy is reported because no truth reference is used.",
+  "type": "object",
+  "required": ["schema_version", "status", "input", "coverage", "quality", "metrics", "agstd", "sampling", "gaps", "limitations"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Version of this contract."
+    },
+    "status": {
+      "type": "string",
+      "description": "ok: at least one accepted epoch. all_epochs_rejected: GGA sentences exist but none passed validation. no_gga_found: no GGA sentence in the input.",
+      "enum": ["ok", "all_epochs_rejected", "no_gga_found"]
+    },
+    "input": {
+      "type": "object",
+      "description": "Line accounting. Every rejected line is counted under exactly one reason, so gga_sentences = accepted_epochs + checksum_failures + malformed_epochs + accepted duplicate and out-of-order epochs are counted inside accepted_epochs and reported separately.",
+      "required": [
+        "path",
+        "lines_total",
+        "gga_sentences",
+        "accepted_epochs",
+        "checksum_failures",
+        "malformed_epochs",
+        "duplicate_timestamps",
+        "out_of_order_epochs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "description": "Input path as given on the command line." },
+        "lines_total": { "type": "integer", "minimum": 0, "description": "All lines read from the input." },
+        "gga_sentences": { "type": "integer", "minimum": 0, "description": "Lines whose talker sentence ends with GGA." },
+        "accepted_epochs": { "type": "integer", "minimum": 0, "description": "GGA sentences with a valid checksum and parseable time and quality." },
+        "checksum_failures": { "type": "integer", "minimum": 0, "description": "GGA sentences whose checksum does not match the payload." },
+        "malformed_epochs": { "type": "integer", "minimum": 0, "description": "GGA sentences without a checksum field or with unparseable time or quality." },
+        "duplicate_timestamps": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Accepted sentences dropped because the timestamp already occurred; excluded from accepted_epochs."
+        },
+        "out_of_order_epochs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Accepted sentences whose time is earlier than an earlier epoch, after midnight unwrapping."
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "description": "Recorded time range. start_utc and end_utc are HH:MM:SS.sss in UTC time-of-day.",
+      "required": ["start_utc", "end_utc", "duration_s", "day_rollovers"],
+      "additionalProperties": false,
+      "properties": {
+        "start_utc": { "type": ["string", "null"], "description": "First accepted epoch, null when there is none." },
+        "end_utc": { "type": ["string", "null"], "description": "Last accepted epoch, null when there is none." },
+        "duration_s": { "type": "number", "minimum": 0, "description": "end - start in seconds, including midnight rollovers." },
+        "day_rollovers": { "type": "integer", "minimum": 0, "description": "Whole days crossed between start and end." }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "description": "Solution state counts. Fixed means GGA quality 4.",
+      "required": [
+        "fixed_quality",
+        "total_epochs",
+        "valid_epochs",
+        "fixed_epochs",
+        "fixed_rate_all_percent",
+        "fixed_rate_valid_percent",
+        "quality_counts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fixed_quality": { "const": 4 },
+        "total_epochs": { "type": "integer", "minimum": 0, "description": "Denominator of fixed_rate_all_percent." },
+        "valid_epochs": { "type": "integer", "minimum": 0, "description": "Epochs with quality greater than 0; denominator of fixed_rate_valid_percent." },
+        "fixed_epochs": { "type": "integer", "minimum": 0, "description": "Epochs with quality 4; numerator of both rates." },
+        "fixed_rate_all_percent": { "type": "number", "minimum": 0, "maximum": 100, "description": "fixed_epochs * 100 / total_epochs; 0 when total_epochs is 0." },
+        "fixed_rate_valid_percent": { "type": "number", "minimum": 0, "maximum": 100, "description": "fixed_epochs * 100 / valid_epochs; 0 when valid_epochs is 0." },
+        "quality_counts": {
+          "type": "object",
+          "description": "Epoch count per NMEA quality code. Codes 0 to 8 are always present; a non-standard code appears as an additional key and counts as a valid epoch.",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "description": "Observation summaries over accepted GGA epochs. For each metric, count is the number of present values and missing is the number of epochs without a usable value. Statistics use only present values, are null when count is 0, and are rounded to three decimal places where applicable.",
+      "required": ["satellites", "hdop", "diff_age_s"],
+      "additionalProperties": false,
+      "properties": {
+        "satellites": {
+          "type": "object",
+          "description": "Number of satellites used in the solution.",
+          "required": ["count", "missing", "min", "median", "max", "p05"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "missing": { "type": "integer", "minimum": 0 },
+            "min": { "type": ["integer", "null"] },
+            "median": { "type": ["number", "null"] },
+            "max": { "type": ["integer", "null"] },
+            "p05": { "type": ["number", "null"], "description": "5th percentile using linear interpolation at index 0.05 * (count - 1) in sorted values." }
+          }
+        },
+        "hdop": {
+          "type": "object",
+          "description": "Horizontal dilution of precision.",
+          "required": ["count", "missing", "min", "median", "max", "p95"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "missing": { "type": "integer", "minimum": 0 },
+            "min": { "type": ["number", "null"] },
+            "median": { "type": ["number", "null"] },
+            "max": { "type": ["number", "null"] },
+            "p95": { "type": ["number", "null"], "description": "95th percentile using linear interpolation at index 0.95 * (count - 1) in sorted values." }
+          }
+        },
+        "diff_age_s": {
+          "type": "object",
+          "description": "Age of differential GPS data in seconds. Negative ages are included in the statistics.",
+          "required": ["count", "missing", "negative_count", "min", "median", "max", "p95"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "missing": { "type": "integer", "minimum": 0 },
+            "negative_count": { "type": "integer", "minimum": 0, "description": "Number of present ages strictly below zero before rounding." },
+            "min": { "type": ["number", "null"] },
+            "median": { "type": ["number", "null"] },
+            "max": { "type": ["number", "null"] },
+            "p95": { "type": ["number", "null"], "description": "95th percentile using linear interpolation at index 0.95 * (count - 1) in sorted values." }
+          }
+        }
+      }
+    },
+    "agstd": {
+      "type": ["object", "null"],
+      "description": "Summary of $AGSTD standard-deviation sentences; null when the input contains no $AGSTD sentence. For each metric, count is the number of accepted epochs with a usable value and missing is the number without one.",
+      "required": [
+        "sentences",
+        "accepted_epochs",
+        "checksum_failures",
+        "malformed_epochs",
+        "duplicate_timestamps",
+        "out_of_order_epochs",
+        "std_ind_counts",
+        "hor_std_m",
+        "alt_std_m",
+        "vel_3d_std_mps",
+        "track_angle_std_deg"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sentences": { "type": "integer", "minimum": 0, "description": "Lines whose sentence is $AGSTD." },
+        "accepted_epochs": { "type": "integer", "minimum": 0, "description": "$AGSTD sentences with a valid checksum, parseable UTC and at least 12 fields." },
+        "checksum_failures": { "type": "integer", "minimum": 0 },
+        "malformed_epochs": { "type": "integer", "minimum": 0, "description": "$AGSTD sentences without a checksum, with unparseable UTC or with fewer than 12 fields." },
+        "duplicate_timestamps": { "type": "integer", "minimum": 0, "description": "Sentences dropped because the timestamp already occurred." },
+        "out_of_order_epochs": { "type": "integer", "minimum": 0, "description": "Sentences whose time is earlier than an earlier epoch, after midnight unwrapping." },
+        "std_ind_counts": {
+          "type": "object",
+          "description": "Epoch count per std_ind code (0: 0 to 7 m, 1: 7 to 20 m, 2: 20 m or more). Codes 0 to 2 are always present; another non-negative integer appears as an additional key. Epochs without a valid std_ind are not counted.",
+          "required": ["0", "1", "2"],
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "hor_std_m": {
+          "type": "object",
+          "description": "Horizontal position standard deviation in meters.",
+          "required": ["count", "missing", "min", "median", "max", "p95"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "missing": { "type": "integer", "minimum": 0 },
+            "min": { "type": ["number", "null"] },
+            "median": { "type": ["number", "null"] },
+            "max": { "type": ["number", "null"] },
+            "p95": { "type": ["number", "null"], "description": "95th percentile using linear interpolation at index 0.95 * (count - 1) in sorted values." }
+          }
+        },
+        "alt_std_m": {
+          "type": "object",
+          "description": "Altitude standard deviation in meters.",
+          "required": ["count", "missing", "min", "median", "max", "p95"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "missing": { "type": "integer", "minimum": 0 },
+            "min": { "type": ["number", "null"] },
+            "median": { "type": ["number", "null"] },
+            "max": { "type": ["number", "null"] },
+            "p95": { "type": ["number", "null"], "description": "95th percentile using linear interpolation at index 0.95 * (count - 1) in sorted values." }
+          }
+        },
+        "vel_3d_std_mps": {
+          "type": "object",
+          "description": "3D velocity standard deviation in m/s.",
+          "required": ["count", "missing", "min", "median", "max", "p95"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "missing": { "type": "integer", "minimum": 0 },
+            "min": { "type": ["number", "null"] },
+            "median": { "type": ["number", "null"] },
+            "max": { "type": ["number", "null"] },
+            "p95": { "type": ["number", "null"], "description": "95th percentile using linear interpolation at index 0.95 * (count - 1) in sorted values." }
+          }
+        },
+        "track_angle_std_deg": {
+          "type": "object",
+          "description": "Track angle standard deviation in degrees.",
+          "required": ["count", "missing", "min", "median", "max", "p95"],
+          "additionalProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "missing": { "type": "integer", "minimum": 0 },
+            "min": { "type": ["number", "null"] },
+            "median": { "type": ["number", "null"] },
+            "max": { "type": ["number", "null"] },
+            "p95": { "type": ["number", "null"], "description": "95th percentile using linear interpolation at index 0.95 * (count - 1) in sorted values." }
+          }
+        }
+      }
+    },
+    "sampling": {
+      "type": "object",
+      "description": "Epoch interval used for gap detection.",
+      "required": ["interval_s", "interval_source", "gap_threshold_factor"],
+      "additionalProperties": false,
+      "properties": {
+        "interval_s": { "type": ["number", "null"], "description": "Expected epoch interval in seconds, null when it cannot be inferred from fewer than two epochs." },
+        "interval_source": {
+          "type": "string",
+          "description": "explicit: given by --expected-interval. inferred: median of consecutive intervals. unavailable: no interval could be determined.",
+          "enum": ["explicit", "inferred", "unavailable"]
+        },
+        "gap_threshold_factor": { "type": "number", "exclusiveMinimum": 0, "description": "An interval longer than interval_s * factor is reported as a gap." }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "description": "Intervals longer than the gap threshold, in time order.",
+      "items": {
+        "type": "object",
+        "required": ["start_utc", "end_utc", "duration_s", "missing_epochs_estimate"],
+        "additionalProperties": false,
+        "properties": {
+          "start_utc": { "type": "string", "description": "Last epoch before the gap, HH:MM:SS.sss UTC." },
+          "end_utc": { "type": "string", "description": "First epoch after the gap, HH:MM:SS.sss UTC." },
+          "duration_s": { "type": "number", "minimum": 0 },
+          "missing_epochs_estimate": { "type": "integer", "minimum": 0, "description": "round(duration_s / interval_s) - 1; an estimate, not a measured count." }
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Statements that must accompany the report; they record what this analysis does not establish."
+    }
+  }
+}
