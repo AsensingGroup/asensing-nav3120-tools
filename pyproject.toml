@@ -1,6 +1,6 @@
 [project]
 name = "asensing-nav3120-tools"
-version = "0.1.0"
+version = "0.1.1"
 description = "Deterministic GNSS NMEA and RTCM3 analysis tools for NAV3120SAA-P"
 license = "LicenseRef-Asensing-Proprietary"
 license-files = ["LICENSE"]
