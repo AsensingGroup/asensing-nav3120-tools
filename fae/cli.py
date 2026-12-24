@@ -46,17 +46,20 @@ def write_json(payload: dict[str, object]) -> None:
     sys.stdout.write("\n")
 
 
-def _input_error(error: Exception | str) -> int:
+def input_error(error: Exception | str) -> int:
+    """Print an input error to stderr and return EXIT_INPUT_ERROR."""
     print(f"error: {error}", file=sys.stderr)
     return EXIT_INPUT_ERROR
 
 
-def _write_analysis_report(report: dict[str, object]) -> int:
+def write_analysis_report(report: dict[str, object]) -> int:
+    """Write an analysis report as JSON and return its status exit code."""
     write_json(report)
     return EXIT_OK if report["status"] == "ok" else EXIT_NO_USABLE_DATA
 
 
-def _write_status_report(report: dict[str, object], *, no_data_statuses: tuple[str, ...]) -> int:
+def write_status_report(report: dict[str, object], *, no_data_statuses: tuple[str, ...]) -> int:
+    """Write a report as JSON and map its status to a CLI exit code."""
     write_json(report)
     if report["status"] == "ok":
         return EXIT_OK
@@ -65,15 +68,17 @@ def _write_status_report(report: dict[str, object], *, no_data_statuses: tuple[s
     return EXIT_INPUT_ERROR
 
 
-def _diagnosis_exit_code(status: object) -> int:
+def diagnosis_exit_code(status: object) -> int:
+    """Map a diagnosis or pipeline status string to a CLI exit code."""
     if status == "insufficient_data":
         return EXIT_NO_USABLE_DATA
     return EXIT_OK if status in ("completed", "needs_human") else EXIT_INPUT_ERROR
 
 
-def _load_reports(
+def load_reports(
     args: argparse.Namespace, sources: tuple[str, ...]
 ) -> dict[str, dict[str, object]]:
+    """Load supplied JSON report files keyed by `<source>_report`."""
     return {
         f"{source}_report": load_json_report(path)
         for source in sources
@@ -81,7 +86,8 @@ def _load_reports(
     }
 
 
-def _reference_options(args: argparse.Namespace) -> dict[str, Any]:
+def reference_options(args: argparse.Namespace) -> dict[str, Any]:
+    """Extract reference truth/static options from parsed CLI arguments."""
     return {
         "truth_path": args.truth,
         "static_lla": args.static_lla,
@@ -92,7 +98,8 @@ def _reference_options(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _diagnosis_threshold_options(args: argparse.Namespace) -> dict[str, Any]:
+def diagnosis_threshold_options(args: argparse.Namespace) -> dict[str, Any]:
+    """Extract GNSS diagnosis threshold options from parsed CLI arguments."""
     return {
         "max_diff_age_s": args.max_diff_age,
         "min_satellites": args.min_satellites,
@@ -102,17 +109,19 @@ def _diagnosis_threshold_options(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _save_evaluation_outputs(
+def save_evaluation_outputs(
     args: argparse.Namespace, report: dict[str, object],
     render_markdown: Callable[[dict[str, object]], str],
 ) -> None:
+    """Persist optional JSON and Markdown evaluation outputs to disk."""
     if args.output is not None:
         write_json_file(args.output, report)
     if args.markdown is not None:
         args.markdown.write_text(render_markdown(report), encoding="utf-8")
 
 
-def _handle_analyze(args: argparse.Namespace) -> int:
+def handle_analyze(args: argparse.Namespace) -> int:
+    """Run the `analyze` subcommand."""
     try:
         if not args.gga.is_file():
             raise FileNotFoundError(f"input file not found: {args.gga}")
@@ -122,15 +131,15 @@ def _handle_analyze(args: argparse.Namespace) -> int:
             gap_factor=args.gap_factor,
         )
     except (OSError, ValueError) as exc:
-        return _input_error(exc)
-    return _write_analysis_report(report)
+        return input_error(exc)
+    return write_analysis_report(report)
 
 
 def _handle_accuracy(args: argparse.Namespace) -> int:
     try:
         report = evaluate_accuracy(
             args.nmea,
-            **_reference_options(args),
+            **reference_options(args),
             error_threshold_m=args.error_threshold,
             input_format=args.input_format,
             stream=args.stream,
@@ -138,25 +147,25 @@ def _handle_accuracy(args: argparse.Namespace) -> int:
             scenes_path=args.scenes,
         )
     except AccuracyInputError as exc:
-        return _input_error(exc)
-    return _write_status_report(report, no_data_statuses=("no_matched_epochs",))
+        return input_error(exc)
+    return write_status_report(report, no_data_statuses=("no_matched_epochs",))
 
 
 def _handle_plot(args: argparse.Namespace) -> int:
     try:
         report = plot(args)
     except ImportError as exc:
-        return _input_error(f"PNG output requires fae_plot and matplotlib: {exc}")
+        return input_error(f"PNG output requires fae_plot and matplotlib: {exc}")
     except (OSError, ValueError) as exc:
-        return _input_error(exc)
-    return _write_analysis_report(report)
+        return input_error(exc)
+    return write_analysis_report(report)
 
 
 def _handle_eval(args: argparse.Namespace) -> int:
     try:
         if args.device and args.heading_input is not None:
             raise EvaluateInputError("--heading-input requires a positional input")
-        reference = _reference_options(args)
+        reference = reference_options(args)
         preloaded_truth = preloaded_scenes = None
         if args.device or args.charts_dir is not None:
             preloaded_truth, preloaded_scenes = preload_evaluation_reference(**reference, scenes_path=args.scenes)
@@ -188,9 +197,9 @@ def _handle_eval(args: argparse.Namespace) -> int:
         render_markdown = partial(
             render_eval_markdown, chart_links=chart_links, style=args.report_style, title=args.title,
         )
-        _save_evaluation_outputs(args, report, render_markdown)
+        save_evaluation_outputs(args, report, render_markdown)
     except (EvaluateInputError, VisualizationError, OSError) as exc:
-        return _input_error(exc)
+        return input_error(exc)
     write_json(report)
     return EXIT_OK if usable else EXIT_NO_USABLE_DATA
 
@@ -201,33 +210,35 @@ def _handle_compare(args: argparse.Namespace) -> int:
             args.primary, args.secondary,
             primary_format=args.primary_format, secondary_format=args.secondary_format,
             primary_label=args.primary_label, secondary_label=args.secondary_label,
-            scenes_path=args.scenes, **_reference_options(args),
+            scenes_path=args.scenes, **reference_options(args),
         )
         usable = report["status"] == "ok"
-        _save_evaluation_outputs(args, report, render_compare_markdown)
+        save_evaluation_outputs(args, report, render_compare_markdown)
     except (EvaluateInputError, VisualizationError, OSError) as exc:
-        return _input_error(exc)
+        return input_error(exc)
     write_json(report)
     return EXIT_OK if usable else EXIT_NO_USABLE_DATA
 
 
-def _handle_rtcm(args: argparse.Namespace) -> int:
+def handle_rtcm(args: argparse.Namespace) -> int:
+    """Run the `rtcm` subcommand."""
     try:
         report = analyze_rtcm(args.rtcm, args.expected_interval, args.gap_factor)
     except (OSError, ValueError) as exc:
-        return _input_error(exc)
-    return _write_analysis_report(report)
+        return input_error(exc)
+    return write_analysis_report(report)
 
 
 def _handle_split_rtcm(args: argparse.Namespace) -> int:
     try:
         report = split_rtcm(args.input, args.output_dir, prefix=args.prefix, mode=args.mode)
     except (SplitRtcmError, OSError) as exc:
-        return _input_error(exc)
-    return _write_analysis_report(report)
+        return input_error(exc)
+    return write_analysis_report(report)
 
 
-def _handle_ephemeris(args: argparse.Namespace) -> int:
+def handle_ephemeris(args: argparse.Namespace) -> int:
+    """Run the `ephemeris` subcommand."""
     try:
         report = analyze_ephemeris(
             args.input,
@@ -235,11 +246,12 @@ def _handle_ephemeris(args: argparse.Namespace) -> int:
             max_samples=args.max_samples,
         )
     except (EphemerisInputError, OSError) as exc:
-        return _input_error(exc)
-    return _write_analysis_report(report)
+        return input_error(exc)
+    return write_analysis_report(report)
 
 
-def _handle_signal(args: argparse.Namespace) -> int:
+def handle_signal(args: argparse.Namespace) -> int:
+    """Run the `signal` subcommand."""
     try:
         report = analyze_signal(
             args.input,
@@ -248,33 +260,34 @@ def _handle_signal(args: argparse.Namespace) -> int:
             constellations=args.constellations,
         )
     except (SignalInputError, OSError, ValueError) as exc:
-        return _input_error(exc)
-    return _write_analysis_report(report)
+        return input_error(exc)
+    return write_analysis_report(report)
 
 
 def _handle_probe(args: argparse.Namespace) -> int:
     try:
         report = probe_input(args.input, max_scan_bytes=args.max_scan_bytes)
     except (ProbeConfigError, OSError) as exc:
-        return _input_error(exc)
+        return input_error(exc)
     write_json(report)
     return EXIT_NO_USABLE_DATA if report["status"] == "unknown_format" else EXIT_OK
 
 
 def _handle_diagnose(args: argparse.Namespace) -> int:
     try:
-        reports = _load_reports(args, DIAGNOSE_REPORT_SOURCES)
+        reports = load_reports(args, DIAGNOSE_REPORT_SOURCES)
         if not reports:
             options = ", ".join(f"--{source}-report" for source in DIAGNOSE_REPORT_SOURCES)
             raise DiagnoseInputError(f"supply at least one report: {options}")
-        report = diagnose_evidence(**reports, mode=args.mode, **_diagnosis_threshold_options(args))
+        report = diagnose_evidence(**reports, mode=args.mode, **diagnosis_threshold_options(args))
     except DiagnoseInputError as exc:
-        return _input_error(exc)
+        return input_error(exc)
     write_json(report)
-    return _diagnosis_exit_code(report["status"])
+    return diagnosis_exit_code(report["status"])
 
 
-def _handle_export(args: argparse.Namespace) -> int:
+def handle_export(args: argparse.Namespace) -> int:
+    """Run the `export` subcommand."""
     try:
         if args.format == "nmea":
             report = export_nmea_filtered(
@@ -288,20 +301,20 @@ def _handle_export(args: argparse.Namespace) -> int:
             export_track = export_geojson if args.format == "geojson" else export_kml
             report = export_track(args.nmea, args.output, min_interval_s=args.min_interval, **options)
     except (OSError, ExportConfigError) as exc:
-        return _input_error(exc)
-    return _write_analysis_report(report)
+        return input_error(exc)
+    return write_analysis_report(report)
 
 
 def _handle_report(args: argparse.Namespace) -> int:
     try:
-        reports = _load_reports(args, HANDOFF_REPORT_SOURCES)
+        reports = load_reports(args, HANDOFF_REPORT_SOURCES)
         chart_links = render_report_charts(args, reports) if reports and args.charts_dir is not None else None
         bundle = build_report_bundle(
             **reports, chart_links=chart_links,
             case_id=args.case_id, problem_summary=args.problem_summary, mode=args.mode, output_path=args.output,
         )
     except (DiagnoseInputError, ReportInputError, SignalInputError, VisualizationError, OSError) as exc:
-        return _input_error(exc)
+        return input_error(exc)
     if args.format == "json":
         write_json(bundle)
     else:
@@ -310,18 +323,18 @@ def _handle_report(args: argparse.Namespace) -> int:
 
 
 _COMMAND_HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
-    "analyze": _handle_analyze,
+    "analyze": handle_analyze,
     "accuracy": _handle_accuracy,
     "plot": _handle_plot,
     "eval": _handle_eval,
     "compare": _handle_compare,
-    "rtcm": _handle_rtcm,
+    "rtcm": handle_rtcm,
     "split-rtcm": _handle_split_rtcm,
-    "ephemeris": _handle_ephemeris,
-    "signal": _handle_signal,
+    "ephemeris": handle_ephemeris,
+    "signal": handle_signal,
     "probe": _handle_probe,
     "diagnose": _handle_diagnose,
-    "export": _handle_export,
+    "export": handle_export,
     "report": _handle_report,
 }
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterator, TypedDict
 
 from .geo import TrackPoint, parse_gga_position, relative_enu
-from .nmea import checksum, parse_nmea_time, split_sentence
+from .nmea import checksum, extract_nmea_sentences, parse_nmea_time, split_sentence
 
 VALID_COORDINATE_MODES = ("relative", "coarse", "raw")
 _LIMITATIONS = {
@@ -63,50 +63,48 @@ def _extract(path: Path, min_interval_s: float | None, include_rmc: bool) -> _Ex
     with path.open(encoding="utf-8-sig", errors="replace") as stream:
         for line in stream:
             counts["lines_total"] += 1
-            sentence = line.strip()
-            if not sentence.startswith("$"):
-                continue
-            payload, given = split_sentence(sentence)
-            fields = payload.split(",")
-            identifier = fields[0]
-            kind = identifier[2:]
-            if kind != "GGA" and not (kind == "RMC" and include_rmc):
-                continue
-            if given is None or checksum(payload) != given.upper():
-                counts["checksum_failures"] += 1
-                continue
-            try:
-                time = parse_nmea_time(fields[1])
-            except (IndexError, ValueError):
-                continue
-            if not isfinite(time) or time < 0:
-                continue
+            for sentence in extract_nmea_sentences(line):
+                payload, given = split_sentence(sentence)
+                fields = payload.split(",")
+                identifier = fields[0]
+                kind = identifier[2:]
+                if kind != "GGA" and not (kind == "RMC" and include_rmc):
+                    continue
+                if given is None or checksum(payload) != given.upper():
+                    counts["checksum_failures"] += 1
+                    continue
+                try:
+                    time = parse_nmea_time(fields[1])
+                except (IndexError, ValueError):
+                    continue
+                if not isfinite(time) or time < 0:
+                    continue
 
-            if kind == "RMC":
-                counts["rmc_valid"] += 1
-                if len(fields) > 9:
-                    date = _rmc_date(fields[9])
-                    if date is not None:
-                        dates.add(date)
+                if kind == "RMC":
+                    counts["rmc_valid"] += 1
+                    if len(fields) > 9:
+                        date = _rmc_date(fields[9])
+                        if date is not None:
+                            dates.add(date)
+                    nmea_lines.append(sentence)
+                    continue
+
+                point = parse_gga_position(fields, time, previous_time)
+                if point is None:
+                    continue
+                counts["gga_valid"] += 1
+                time = point["time_s"]
+                previous_time = time if previous_time is None else max(previous_time, time)
+                if time in seen_times:
+                    continue
+                seen_times.add(time)
+                if (
+                    points and min_interval_s is not None and min_interval_s > 0
+                    and time - points[-1]["time_s"] < min_interval_s - 1e-6
+                ):
+                    continue
+                points.append(point)
                 nmea_lines.append(sentence)
-                continue
-
-            point = parse_gga_position(fields, time, previous_time)
-            if point is None:
-                continue
-            counts["gga_valid"] += 1
-            time = point["time_s"]
-            previous_time = time if previous_time is None else max(previous_time, time)
-            if time in seen_times:
-                continue
-            seen_times.add(time)
-            if (
-                points and min_interval_s is not None and min_interval_s > 0
-                and time - points[-1]["time_s"] < min_interval_s - 1e-6
-            ):
-                continue
-            points.append(point)
-            nmea_lines.append(sentence)
 
     counts["kept_points"] = len(points)
     return {

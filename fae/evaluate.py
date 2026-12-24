@@ -38,11 +38,22 @@ COMPARE_SCHEMA_VERSION = "1.0"
 DEFAULT_MIN_FIXED_RATE_PCT = 80.0
 
 
-def _validate_timing(leap_seconds: float, time_tolerance_s: float) -> None:
+def validate_timing(leap_seconds: float, time_tolerance_s: float) -> None:
     if not math.isfinite(leap_seconds):
         raise EvaluateInputError("leap_seconds must be finite")
     if not math.isfinite(time_tolerance_s) or time_tolerance_s < 0:
         raise EvaluateInputError("time_tolerance_s must be finite and non-negative")
+
+
+def validate_eval_thresholds(
+    *,
+    max_horizontal_rms_m: float | None,
+    min_fixed_rate_pct: float,
+) -> None:
+    if max_horizontal_rms_m is not None and not (math.isfinite(max_horizontal_rms_m) and max_horizontal_rms_m >= 0):
+        raise EvaluateInputError("max_horizontal_rms_m must be finite and non-negative")
+    if not 0 <= min_fixed_rate_pct <= 100:
+        raise EvaluateInputError("min_fixed_rate_pct must be in [0, 100]")
 
 
 def preload_evaluation_reference(
@@ -116,11 +127,8 @@ def evaluate_field_test(
     """Evaluate one field log against truth and flag results that need manual review."""
     if mode not in VALID_MODES:
         raise EvaluateInputError(f"Unsupported evaluation mode: {mode}")
-    _validate_timing(leap_seconds, time_tolerance_s)
-    if max_horizontal_rms_m is not None and not (math.isfinite(max_horizontal_rms_m) and max_horizontal_rms_m >= 0):
-        raise EvaluateInputError("max_horizontal_rms_m must be finite and non-negative")
-    if not 0 <= min_fixed_rate_pct <= 100:
-        raise EvaluateInputError("min_fixed_rate_pct must be in [0, 100]")
+    validate_timing(leap_seconds, time_tolerance_s)
+    validate_eval_thresholds(max_horizontal_rms_m=max_horizontal_rms_m, min_fixed_rate_pct=min_fixed_rate_pct)
 
     signal = None
     try:
@@ -172,7 +180,7 @@ def evaluate_comparison(
         raise EvaluateInputError("Provide at least one device")
     if mode not in VALID_MODES:
         raise EvaluateInputError(f"Unsupported evaluation mode: {mode}")
-    _validate_timing(leap_seconds, time_tolerance_s)
+    validate_timing(leap_seconds, time_tolerance_s)
     preloaded_truth, preloaded_scenes = preload_evaluation_reference(
         truth_path=truth_path, static_lla=static_lla, truth_format=truth_format, mode=mode,
         scenes_path=scenes_path, preloaded_truth=preloaded_truth, preloaded_scenes=preloaded_scenes,
@@ -202,57 +210,67 @@ def evaluate_comparison(
     }
 
 
-def _nearest_secondary_epochs(
-    primary: list[PositionEpoch], secondary: list[PositionEpoch], tolerance_s: float,
+def nearest_target_epochs(
+    reference: list[PositionEpoch], target: list[PositionEpoch], tolerance_s: float,
 ) -> Iterator[tuple[PositionEpoch, int]]:
-    if not primary or not secondary:
+    if not reference or not target:
         return
-    day_shift_s = nearest_clock_day_offset_s(secondary[0].time, primary[0].time)
-    secondary_times = [epoch.time + day_shift_s for epoch in secondary]
-    for epoch in primary:
-        index = bisect_left(secondary_times, epoch.time)
-        before, after = max(index - 1, 0), min(index, len(secondary_times) - 1)
-        nearest = min((before, after), key=lambda candidate: abs(secondary_times[candidate] - epoch.time))
-        delta_s = abs(secondary_times[nearest] - epoch.time)
+    day_shift_s = nearest_clock_day_offset_s(target[0].time, reference[0].time)
+    target_times = [epoch.time + day_shift_s for epoch in target]
+    for epoch in reference:
+        index = bisect_left(target_times, epoch.time)
+        before, after = max(index - 1, 0), min(index, len(target_times) - 1)
+        nearest = min((before, after), key=lambda candidate: abs(target_times[candidate] - epoch.time))
+        delta_s = abs(target_times[nearest] - epoch.time)
         if delta_s <= tolerance_s or math.isclose(delta_s, tolerance_s, rel_tol=0.0, abs_tol=1e-9):
             yield epoch, nearest
 
 
-def _error_statistics(
+def error_statistics(
     values: list[float], percentiles: tuple[int, ...], *, rms_key: str = "rms",
 ) -> dict[str, int | float | None]:
     metrics = error_summary(values, percentiles=percentiles)
     return {rms_key: metrics["rms"], **{f"p{p}": metrics[f"p{p}"] for p in percentiles}, "max": metrics["max"]}
 
 
-def _track_differences(
-    primary: list[PositionEpoch], secondary: list[PositionEpoch], time_tolerance_s: float,
+def track_differences(
+    reference: list[PositionEpoch],
+    target: list[PositionEpoch],
+    time_tolerance_s: float,
+    *,
+    track_names: tuple[str, str] = ("primary", "secondary"),
 ) -> dict[str, object]:
     horizontal_m, vertical_abs_m = [], []
-    matched_secondary = set()
+    matched_target = set()
     quality_matches = 0
-    for primary_epoch, secondary_index in _nearest_secondary_epochs(primary, secondary, time_tolerance_s):
-        secondary_epoch = secondary[secondary_index]
-        _, (east, north, up) = relative_enu([primary_epoch.point, secondary_epoch.point])
+    for reference_epoch, target_index in nearest_target_epochs(reference, target, time_tolerance_s):
+        target_epoch = target[target_index]
+        _, (east, north, up) = relative_enu([reference_epoch.point, target_epoch.point])
         horizontal_m.append(math.hypot(east, north))
         vertical_abs_m.append(abs(up))
-        matched_secondary.add(secondary_index)
-        quality_matches += primary_epoch.point["quality_label"] == secondary_epoch.point["quality_label"]
+        matched_target.add(target_index)
+        quality_matches += reference_epoch.point["quality_label"] == target_epoch.point["quality_label"]
     matched_epochs = len(horizontal_m)
+    reference_name, target_name = track_names
     return {
         "status": "ok" if matched_epochs else "no_matched_epochs",
         "matched_epochs": matched_epochs,
-        "primary_epochs": len(primary),
-        "secondary_epochs": len(secondary),
-        "unmatched_primary_epochs": len(primary) - matched_epochs,
-        "unmatched_secondary_epochs": len(secondary) - len(matched_secondary),
-        "horizontal_m": _error_statistics(horizontal_m, _HORIZONTAL_PERCENTILES),
-        "vertical_m": _error_statistics(vertical_abs_m, (95,), rms_key="abs_rms"),
+        f"{reference_name}_epochs": len(reference),
+        f"{target_name}_epochs": len(target),
+        f"unmatched_{reference_name}_epochs": len(reference) - matched_epochs,
+        f"unmatched_{target_name}_epochs": len(target) - len(matched_target),
+        "horizontal_m": error_statistics(horizontal_m, _HORIZONTAL_PERCENTILES),
+        "vertical_m": error_statistics(vertical_abs_m, (95,), rms_key="abs_rms"),
         "quality_match_rate_pct": round(quality_matches * 100.0 / matched_epochs, 3) if matched_epochs else None,
     }
 
 
-def _truth_comparison(primary: dict[str, object], secondary: dict[str, object]) -> dict[str, object]:
+def truth_comparison(
+    primary: dict[str, object],
+    secondary: dict[str, object],
+    *,
+    keys: tuple[str, str] = ("primary", "secondary"),
+) -> dict[str, object]:
     primary_metrics, secondary_metrics = _truth_metrics(primary), _truth_metrics(secondary)
     deltas = {}
     for key, primary_value in primary_metrics.items():
@@ -261,7 +279,8 @@ def _truth_comparison(primary: dict[str, object], secondary: dict[str, object]) 
             deltas[key] = round(secondary_value - primary_value, 3)
         elif key != "fixed_rate_valid_pct":
             deltas[key] = None
-    return {"primary": primary, "secondary": secondary, "deltas": deltas}
+    primary_key, secondary_key = keys
+    return {primary_key: primary, secondary_key: secondary, "deltas": deltas}
 
 
 def compare_tracks(
@@ -285,7 +304,7 @@ def compare_tracks(
         raise EvaluateInputError(f"Unsupported comparison mode: {mode}")
     if truth_path is not None and static_lla is not None:
         raise EvaluateInputError("Provide at most one of truth_path and static_lla")
-    _validate_timing(leap_seconds, time_tolerance_s)
+    validate_timing(leap_seconds, time_tolerance_s)
 
     try:
         shared_truth, shared_scenes = preload_evaluation_reference(
@@ -306,8 +325,8 @@ def compare_tracks(
         resolved_secondary, secondary = load_positions(
             secondary_path, input_format=secondary_format, leap_seconds=leap_seconds,
         )
-        truth_comparison = (
-            _truth_comparison(
+        truth_result = (
+            truth_comparison(
                 accuracy_for(primary_path, primary_format), accuracy_for(secondary_path, secondary_format),
             )
             if truth_path is not None or static_lla is not None else None
@@ -327,6 +346,6 @@ def compare_tracks(
         "primary_label": primary_label,
         "secondary_label": secondary_label,
         "time_tolerance_s": time_tolerance_s,
-        **_track_differences(primary, secondary, time_tolerance_s),
-        "truth_comparison": truth_comparison,
+        **track_differences(primary, secondary, time_tolerance_s),
+        "truth_comparison": truth_result,
     }

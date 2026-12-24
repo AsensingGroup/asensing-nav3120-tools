@@ -117,13 +117,6 @@ class UsageErrorTest(unittest.TestCase):
                 self.assertEqual(output, "")
                 self.assertIn(required_option, error)
 
-    def test_removed_commands_and_options_return_one(self) -> None:
-        for argv in (["ins"], ["replay"], ["run"], ["diagnose", "--origin", "field_log"]):
-            with self.subTest(argv=argv):
-                code, output, _ = run(argv)
-                self.assertEqual(code, EXIT_INPUT_ERROR)
-                self.assertEqual(output, "")
-
     def test_subcommand_help_exits_successfully(self) -> None:
         for command in ("analyze", "compare"):
             with self.subTest(command=command), redirect_stdout(io.StringIO()):

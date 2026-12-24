@@ -305,6 +305,32 @@ class ExportTest(unittest.TestCase):
                     self.assertEqual(summary["counts"]["kept_points"], 0)
                     self.assertEqual(summary["dates_utc"], dates)
 
+    def test_extracts_embedded_and_multiple_sentences_with_binary_junk(self) -> None:
+        gga1 = _gga("120000.000")
+        gga2 = _gga("120001.000", quality=5)
+        rmc = _rmc("120000.000", "010125")
+        self._write_input(
+            f"\x13\xdeRTCM{gga1}\x00tail",
+            f"$\x00\x00{rmc}\x01\x02",
+            f"$\x00\x00{gga2}{_gga('120002.000')}trailing",
+        )
+        extracted = extract_nmea(self.input)
+        self.assertEqual(
+            extracted["counts"],
+            {
+                "lines_total": 3,
+                "gga_valid": 3,
+                "rmc_valid": 1,
+                "checksum_failures": 0,
+                "kept_points": 3,
+            },
+        )
+        self.assertEqual(extracted["dates_utc"], ["2025-01-01"])
+        self.assertEqual(
+            extracted["nmea_lines"],
+            [gga1, rmc, gga2, _gga("120002.000")],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

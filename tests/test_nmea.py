@@ -252,6 +252,49 @@ class StatisticsTest(unittest.TestCase):
         self.assertEqual(len(parsed.epochs), 1)
         self.assertEqual(parsed.epochs[0].quality, 4)
 
+    def test_leading_dollar_junk_and_trailing_binary_around_gga(self) -> None:
+        payload = (
+            "GNGGA,105622.000,3112.3456,N,12128.5678,E,4,18,0.8,45.123,M,"
+            "-8.456,M,,"
+        )
+        line = f"$\x00\x00${payload}*{checksum(payload)}\x00\x1fbin\n"
+        parsed = parse_gga_lines([line])
+        self.assertEqual(parsed.lines_total, 1)
+        self.assertEqual(parsed.gga_sentences, 1)
+        self.assertEqual(parsed.checksum_failures, 0)
+        self.assertEqual(parsed.malformed_epochs, 0)
+        self.assertEqual(len(parsed.epochs), 1)
+        self.assertEqual(parsed.epochs[0].quality, 4)
+
+    def test_multiple_nmea_sentences_on_one_line(self) -> None:
+        gga1_payload = (
+            "GNGGA,105622.000,3112.3456,N,12128.5678,E,4,18,0.8,45.123,M,"
+            "-8.456,M,,"
+        )
+        gga2_payload = (
+            "GNGGA,105623.000,3112.3456,N,12128.5678,E,5,17,0.9,45.123,M,"
+            "-8.456,M,,"
+        )
+        agstd_payload = "AGSTD,105622.00,1.5,1.6,2.5,2.0,0,0.1,0.2,0.3,0.4,1.2"
+        line = (
+            f"${gga1_payload}*{checksum(gga1_payload)}"
+            f"${gga2_payload}*{checksum(gga2_payload)}"
+            f"${agstd_payload}*{checksum(agstd_payload)}\n"
+        )
+        parsed = parse_gga_lines([line])
+        self.assertEqual(parsed.lines_total, 1)
+        self.assertEqual(parsed.gga_sentences, 2)
+        self.assertEqual(parsed.checksum_failures, 0)
+        self.assertEqual(parsed.malformed_epochs, 0)
+        self.assertEqual([e.quality for e in parsed.epochs], [4, 5])
+        self.assertIsNotNone(parsed.agstd)
+        self.assertEqual(parsed.agstd.agstd_sentences, 1)
+        self.assertEqual(len(parsed.agstd.epochs), 1)
+
+        agstd_only = parse_agstd_lines([line])
+        self.assertEqual(agstd_only.agstd_sentences, 1)
+        self.assertEqual(len(agstd_only.epochs), 1)
+
 
 def agstd_sentence(utc: str, body: str = "1.5,1.6,2.5,2.0,0,0.1,0.2,0.3,0.4,1.2" + ",0" * 12) -> str:
     """Return a checksummed $AGSTD line with the given UTC and remaining fields."""

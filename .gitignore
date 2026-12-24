@@ -4,7 +4,6 @@ uv.lock
 build-linux-x86_64/
 build-*.log
 dist/
-ag-loc-engine-source-*.tar.gz
 source-manifest.json
 *.c
 *.cc
@@ -14,7 +13,6 @@ source-manifest.json
 *.hh
 *.hpp
 *.hxx
-pb_output/
 jobs/
 raw-data/
 customer-data/
@@ -30,8 +28,6 @@ credentials/
 config/services.local.json
 config/transfer.env
 bin/versions/
-bin/loc_parse.bin
-bin/ipc_merge.bin
 __pycache__/
 *.pyc
 .idea/

@@ -441,7 +441,9 @@ class _Rtcm4074Summary:
                 f"0x{sub_id:03X}": {
                     "name": RTCM_4074_SUBTYPE_NAMES.get(sub_id, "unknown"),
                     "frame_count": self.frame_counts[sub_id],
-                    "decoded_count": len(self.decoded.get(sub_id, ())),
+                    "decoded_count": (
+                        self.signal_frames if sub_id == 0x0FE else len(self.decoded.get(sub_id, ()))
+                    ),
                 }
                 for sub_id in sorted(self.frame_counts)
             },

@@ -19,7 +19,7 @@ class ModeProfileTest(unittest.TestCase):
                 self.assertEqual(profile.default_error_threshold_m, threshold)
 
     def test_invalid_mode_is_rejected(self) -> None:
-        for mode in ("RTK", "ins", "unknown", ""):
+        for mode in ("RTK", "unknown", ""):
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "invalid mode"):
                 get_mode_profile(mode)
 

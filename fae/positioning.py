@@ -12,7 +12,7 @@ from .geo import TrackPoint, parse_gga_position
 from .nmea import (
     QUALITY_LABELS,
     SECONDS_PER_DAY,
-    extract_nmea_sentence,
+    extract_nmea_sentences,
     format_clock_time,
     parse_nmea_time,
     split_sentence,
@@ -84,47 +84,45 @@ def parse_nmea_measurements(
             previous_heading_time = _record_heading(
                 sentence, headings, heading_leap_seconds, previous_heading_time,
             )
-        nmea = extract_nmea_sentence(sentence)
-        if nmea is None:
-            continue
-        fields = validated_nmea_fields(nmea)
-        if fields is None:
-            continue
-        kind = fields[0][-3:]
-        if kind not in ("GGA", "RMC"):
-            continue
-        try:
-            raw_time = parse_nmea_time(fields[1])
-        except (IndexError, ValueError):
-            continue
-        if not (isfinite(raw_time) and raw_time >= 0.0):
-            continue
-        if kind == "RMC":
-            if len(fields[0]) != 5:
+        for nmea in extract_nmea_sentences(sentence):
+            fields = validated_nmea_fields(nmea)
+            if fields is None:
+                continue
+            kind = fields[0][-3:]
+            if kind not in ("GGA", "RMC"):
                 continue
             try:
-                speed = float(fields[7]) * _KNOT_MPS
+                raw_time = parse_nmea_time(fields[1])
             except (IndexError, ValueError):
                 continue
-            if isfinite(speed):
-                speeds.setdefault(unwrap_time(raw_time, previous_time), speed)
-            continue
-        try:
-            geoid = float(fields[11] or 0.0) if len(fields) > 11 else 0.0
-        except ValueError:
-            continue
-        if not isfinite(geoid):
-            continue
-        point = parse_gga_position(fields, raw_time, previous_time)
-        if point is None or point["alt_m"] is None:
-            continue
-        altitude = point["alt_m"] + geoid
-        if not isfinite(altitude):
-            continue
-        point["alt_m"] = altitude
-        epoch = PositionEpoch(point, geoid)
-        previous_time = epoch.time if previous_time is None else max(previous_time, epoch.time)
-        positions.setdefault(epoch.time, epoch)
+            if not (isfinite(raw_time) and raw_time >= 0.0):
+                continue
+            if kind == "RMC":
+                if len(fields[0]) != 5:
+                    continue
+                try:
+                    speed = float(fields[7]) * _KNOT_MPS
+                except (IndexError, ValueError):
+                    continue
+                if isfinite(speed):
+                    speeds.setdefault(unwrap_time(raw_time, previous_time), speed)
+                continue
+            try:
+                geoid = float(fields[11] or 0.0) if len(fields) > 11 else 0.0
+            except ValueError:
+                continue
+            if not isfinite(geoid):
+                continue
+            point = parse_gga_position(fields, raw_time, previous_time)
+            if point is None or point["alt_m"] is None:
+                continue
+            altitude = point["alt_m"] + geoid
+            if not isfinite(altitude):
+                continue
+            point["alt_m"] = altitude
+            epoch = PositionEpoch(point, geoid)
+            previous_time = epoch.time if previous_time is None else max(previous_time, epoch.time)
+            positions.setdefault(epoch.time, epoch)
     return (
         [replace(positions[time], speed_mps=speeds[time]) if time in speeds else positions[time]
          for time in sorted(positions)],
@@ -290,18 +288,16 @@ def _record_heading(
     sentence: str, headings: dict[float, HeadingEpoch], leap_seconds: float, previous_time: float | None
 ) -> float | None:
     if sentence.startswith("#"):
-        epoch = _novatel_heading(sentence, leap_seconds)
-    else:
-        nmea = extract_nmea_sentence(sentence)
-        if nmea is None:
-            return previous_time
+        return _store_heading(_novatel_heading(sentence, leap_seconds), headings, previous_time)
+    for nmea in extract_nmea_sentences(sentence):
         if nmea.startswith("$PASHR,"):
             epoch = _pashr_heading(nmea)
         elif "TRA," in nmea[:10]:
             epoch = _tra_heading(nmea)
         else:
-            return previous_time
-    return _store_heading(epoch, headings, previous_time)
+            continue
+        previous_time = _store_heading(epoch, headings, previous_time)
+    return previous_time
 
 
 def _store_heading(

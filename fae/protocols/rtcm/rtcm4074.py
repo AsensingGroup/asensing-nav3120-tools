@@ -99,7 +99,7 @@ class Rtcm4074ReceiverInfo:
 
 _RECEIVER_INFO = struct.Struct(">BHIBqqiiqqqBiiiiH5H10IiiHBBBBHHBH")
 RECEIVER_INFO_QUALITY_NAMES = {
-    0: "invalid", 1: "single", 2: "dgps", 4: "rtk_fixed", 5: "rtk_float", 6: "ins",
+    0: "invalid", 1: "single", 2: "dgps", 4: "rtk_fixed", 5: "rtk_float", 6: "dead_reckoning",
 }
 
 

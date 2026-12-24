@@ -259,6 +259,7 @@ class RtcmAnalysisTest(unittest.TestCase):
         self.assertTrue(messages["has_ionosphere"])
         summary = report["rtcm_4074"]
         self.assertEqual(summary["subtypes"]["0x0FF"], {"name": "receiver_info", "frame_count": 3, "decoded_count": 2})
+        self.assertEqual(summary["subtypes"]["0x0FE"], {"name": "signal_info", "frame_count": 1, "decoded_count": 1})
         self.assertEqual(summary["subtypes"]["0x123"], {"name": "unknown", "frame_count": 1, "decoded_count": 0})
         receiver = summary["receiver_info"]
         self.assertEqual(receiver["frame_count"], 2)
@@ -303,16 +304,33 @@ class RtcmAnalysisTest(unittest.TestCase):
 
     def test_rtcm_4074_subreports_are_null_without_decoded_frames(self) -> None:
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-        report = self.analyze(frame_4074(0x0FF, bytes(3)))
-        assert_matches_schema(self, report, schema)
-        self.assertEqual(report["rtcm_4074"]["subtypes"]["0x0FF"]["decoded_count"], 0)
-        self.assertEqual(
-            [report["rtcm_4074"][key] for key in (
-                "receiver_info", "hardware_status", "signal_info", "pps_status", "satellite_info", "aid_info",
-            )],
-            [None] * 6,
+        for sub_id, key in ((0x0FF, "0x0FF"), (0x0FE, "0x0FE")):
+            with self.subTest(sub_id=key):
+                report = self.analyze(frame_4074(sub_id, bytes(3)))
+                assert_matches_schema(self, report, schema)
+                self.assertEqual(report["rtcm_4074"]["subtypes"][key]["decoded_count"], 0)
+                self.assertEqual(
+                    [report["rtcm_4074"][field] for field in (
+                        "receiver_info", "hardware_status", "signal_info", "pps_status", "satellite_info", "aid_info",
+                    )],
+                    [None] * 6,
+                )
+                self.assertFalse(report["messages"]["has_ionosphere"])
+
+    def test_rtcm_4074_signal_info_decoded_count_excludes_truncated_frames(self) -> None:
+        signal_frame = signal_info_body(((1, 1, 100, 200, True, ((1, 40, 10, 5),)),))
+        report = self.analyze(
+            frame_4074(0x0FE, signal_frame) + frame_4074(0x0FE, signal_frame[:-2])
         )
-        self.assertFalse(report["messages"]["has_ionosphere"])
+        self.assertEqual(
+            report["rtcm_4074"]["subtypes"]["0x0FE"],
+            {"name": "signal_info", "frame_count": 2, "decoded_count": 1},
+        )
+        self.assertEqual(report["rtcm_4074"]["signal_info"]["frame_count"], 1)
+
+    def test_rtcm_4074_receiver_info_quality_6_maps_to_dead_reckoning(self) -> None:
+        report = self.analyze(frame_4074(0x0FF, receiver_info_body(quality=6)))
+        self.assertEqual(report["rtcm_4074"]["receiver_info"]["quality_counts"], {"dead_reckoning": 1})
 
     def test_rtcm_4074_is_null_without_4074_frames(self) -> None:
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))

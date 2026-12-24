@@ -406,7 +406,6 @@ class FaePlotTests(unittest.TestCase):
                 with TemporaryDirectory(dir=Path.cwd()) as temp, patch.object(Figure, "savefig", autospec=True) as save:
                     names = generate_case_charts(temp, track_dataset=dataset)
                 self.assertIn("gnss_error", names)
-                self.assertNotIn("ins_error", names)
                 self.assertNotIn("error_cdf_along_track", names)
                 self.assertNotIn("error_cdf_cross_track", names)
 

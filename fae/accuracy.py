@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 
+from .common import as_dict
 from .geo import TrackPoint, relative_enu
 from .limitations import ACCURACY_NMEA_LIMITATIONS
 from .modes import VALID_MODES
@@ -109,7 +110,9 @@ def load_scenes(path: Path, *, leap_seconds: float = 18.0) -> list[SceneWindow]:
 
 
 @dataclass(frozen=True)
-class _EpochError:
+class EpochError:
+    """Position and motion errors for one matched epoch."""
+
     time: float
     quality: str
     horizontal_m: float
@@ -132,7 +135,7 @@ def _shortest_angle_diff_deg(estimate: float, reference: float) -> float:
 def _position_error(
     epoch: PositionEpoch, reference: PositionEpoch, truth_is_orthometric: bool,
     estimate_heading: float | None,
-) -> _EpochError:
+) -> EpochError:
     origin = reference.point
     if truth_is_orthometric and epoch.geoid_m:
         origin = origin.copy()
@@ -154,7 +157,7 @@ def _position_error(
         sin_h, cos_h = math.sin(heading_rad), math.cos(heading_rad)
         along_track = abs(east * sin_h + north * cos_h)
         cross_track = abs(east * cos_h - north * sin_h)
-    return _EpochError(
+    return EpochError(
         epoch.time, epoch.point["quality_label"], math.hypot(east, north), up, reference.point,
         speed_error if speed_error is not None and math.isfinite(speed_error) else None, heading_error,
         along_track, cross_track,
@@ -187,7 +190,7 @@ def error_summary(
 
 
 def _error_metrics(
-    errors: list[_EpochError], *, vertical_key: str = "vertical_m",
+    errors: list[EpochError], *, vertical_key: str = "vertical_m",
 ) -> dict[str, object]:
     speeds = [error.speed_mps for error in errors if error.speed_mps is not None]
     headings = [error.heading_deg for error in errors if error.heading_deg is not None]
@@ -207,7 +210,7 @@ def _error_metrics(
     }
 
 
-def _fixed_errors(errors: list[_EpochError]) -> list[_EpochError]:
+def _fixed_errors(errors: list[EpochError]) -> list[EpochError]:
     return [error for error in errors if error.quality == _FIXED_LABEL]
 
 
@@ -215,7 +218,7 @@ def _fixed_rate_valid_pct(fixed_count: int, matched_count: int) -> float | None:
     return round(fixed_count * 100.0 / matched_count, 3) if matched_count else None
 
 
-def _scene_summary(scene: SceneWindow, errors: list[_EpochError]) -> dict[str, object]:
+def _scene_summary(scene: SceneWindow, errors: list[EpochError]) -> dict[str, object]:
     matched = [error for error in errors if scene.contains(error.time)]
     fixed = _fixed_errors(matched)
     return {
@@ -229,7 +232,7 @@ def _scene_summary(scene: SceneWindow, errors: list[_EpochError]) -> dict[str, o
     }
 
 
-def _by_quality(errors: list[_EpochError]) -> dict[str, dict[str, object]]:
+def _by_quality(errors: list[EpochError]) -> dict[str, dict[str, object]]:
     groups: dict[str, list[float]] = defaultdict(list)
     for error in errors:
         groups[error.quality].append(error.horizontal_m)
@@ -245,19 +248,21 @@ def _by_quality(errors: list[_EpochError]) -> dict[str, dict[str, object]]:
     return result
 
 
-def _error_spans(
-    errors: list[_EpochError | None], includes: Callable[[_EpochError], bool]
-) -> Iterator[list[_EpochError]]:
-    span: list[_EpochError] = []
+def error_spans(
+    errors: Sequence[EpochError | None], predicate: Callable[[EpochError], bool],
+) -> Iterator[list[EpochError]]:
+    """Yield contiguous spans of matched epochs satisfying predicate."""
+    span: list[EpochError] = []
     for error in chain(errors, (None,)):
-        if error is not None and includes(error):
+        if error is not None and predicate(error):
             span.append(error)
         elif span:
             yield span
             span = []
 
 
-def _span_summary(span: list[_EpochError]) -> dict[str, object]:
+def span_summary(span: Sequence[EpochError]) -> dict[str, object]:
+    """Summarize the UTC time bounds and epoch count of a non-empty span."""
     return {
         "start_utc": format_clock_time(round(span[0].time, 3)),
         "end_utc": format_clock_time(round(span[-1].time, 3)),
@@ -267,22 +272,22 @@ def _span_summary(span: list[_EpochError]) -> dict[str, object]:
 
 
 def _excursions(
-    errors: list[_EpochError | None], threshold: float | None
+    errors: list[EpochError | None], threshold: float | None
 ) -> list[dict[str, object]]:
     if threshold is None:
         return []
     return [
         {
-            **_span_summary(span),
+            **span_summary(span),
             "max_horizontal_m": round(max(epoch.horizontal_m for epoch in span), 3),
             "qualities": sorted({epoch.quality for epoch in span}),
         }
-        for span in _error_spans(errors, lambda error: error.horizontal_m > threshold)
+        for span in error_spans(errors, lambda error: error.horizontal_m > threshold)
     ]
 
 
 def _ppp_metrics(
-    errors: list[_EpochError | None],
+    errors: list[EpochError | None],
     start_time: float,
     convergence_threshold_m: float,
     convergence_window_s: float,
@@ -370,7 +375,7 @@ def evaluate_accuracy(
     Scene and fixed-only statistics use matched position epochs. A heading
     file supplies estimate heading for matched epochs when provided.
     """
-    report, _, _ = _analyze_accuracy(
+    report, _, _ = analyze_accuracy(
         nmea_path, truth_path=truth_path, static_lla=static_lla, truth_format=truth_format,
         leap_seconds=leap_seconds, time_tolerance_s=time_tolerance_s,
         error_threshold_m=error_threshold_m, input_format=input_format, stream=stream,
@@ -400,6 +405,10 @@ def _validate_accuracy_inputs(
     static_lla: tuple[float, float, float] | None,
     preloaded_truth: LoadedTruth | None,
     options: _AccuracyOptions,
+    *,
+    valid_formats: Sequence[str] = POSITIONING_FORMATS,
+    valid_streams: Sequence[str] = VALID_STREAMS,
+    valid_modes: Sequence[str] = VALID_MODES,
 ) -> PositionEpoch | None:
     has_truth = truth_path is not None or preloaded_truth is not None
     if has_truth == (static_lla is not None):
@@ -408,11 +417,11 @@ def _validate_accuracy_inputs(
         raise AccuracyInputError(f"Unsupported truth format: {options.truth_format}")
     if preloaded_truth is not None and options.mode == "ort" and not preloaded_truth.includes_headings:
         raise AccuracyInputError("preloaded_truth must include headings for ort mode")
-    if options.input_format not in POSITIONING_FORMATS:
+    if options.input_format not in valid_formats:
         raise AccuracyInputError(f"Unsupported input format: {options.input_format}")
-    if options.stream not in VALID_STREAMS:
+    if options.stream not in valid_streams:
         raise AccuracyInputError(f"Unsupported positioning stream: {options.stream}")
-    if options.mode is not None and options.mode not in VALID_MODES:
+    if options.mode is not None and options.mode not in valid_modes:
         raise AccuracyInputError(f"Unsupported accuracy mode: {options.mode}")
     if has_truth and not math.isfinite(options.leap_seconds):
         raise AccuracyInputError("leap_seconds must be finite")
@@ -449,20 +458,22 @@ def _load_accuracy_inputs(
     preloaded_truth: LoadedTruth | None,
     preloaded_scenes: Sequence[SceneWindow] | None,
     options: _AccuracyOptions,
+    position_loader: Callable[..., tuple[str, list[PositionEpoch]]] = load_positions,
+    heading_loader: Callable[..., list[HeadingEpoch]] = load_headings,
 ) -> tuple[str, list[PositionEpoch], list[HeadingEpoch], LoadedTruth | None, Sequence[SceneWindow] | None]:
     leap_seconds = options.leap_seconds
     try:
         scenes = preloaded_scenes
         if scenes is None and scenes_path is not None:
             scenes = load_scenes(scenes_path, leap_seconds=leap_seconds)
-        resolved_format, estimate = load_positions(
+        resolved_format, estimate = position_loader(
             nmea_path, input_format=options.input_format, leap_seconds=leap_seconds, stream=options.stream,
         )
         estimate_headings: list[HeadingEpoch] = []
         if heading_path is not None or options.mode == "ort":
             heading_source = heading_path if heading_path is not None else nmea_path
             try:
-                estimate_headings = load_headings(heading_source, leap_seconds=leap_seconds)
+                estimate_headings = heading_loader(heading_source, leap_seconds=leap_seconds)
             except OSError as exc:
                 if heading_path is not None:
                     raise AccuracyInputError(f"Cannot read heading input: {exc}") from exc
@@ -485,63 +496,56 @@ def _load_accuracy_inputs(
 
 
 def _mode_metrics(
-    options: _AccuracyOptions,
+    mode: str | None,
+    time_tolerance_s: float,
+    convergence_threshold_m: float,
+    convergence_window_s: float,
+    step_jump_threshold_m: float,
     estimate: list[PositionEpoch],
-    errors: list[_EpochError | None],
+    errors: list[EpochError | None],
     by_quality: dict[str, dict[str, object]],
-    estimate_headings: list[HeadingEpoch],
+    estimate_headings: Sequence[HeadingEpoch],
     truth_headings: Sequence[HeadingEpoch],
     matched_count: int,
 ) -> dict[str, object] | None:
-    if options.mode == "rtk":
+    if mode == "rtk":
         fixed_epochs = sum(epoch.point["quality_label"] == _FIXED_LABEL for epoch in estimate)
         return {
             "fixed_epochs": fixed_epochs,
             "fixed_rate_pct": round(fixed_epochs * 100.0 / len(estimate), 3) if estimate else None,
             "fixed_h_p95_m": by_quality.get(_FIXED_LABEL, {}).get("h_p95_m"),
         }
-    if options.mode == "ppp":
+    if mode == "ppp":
         return _ppp_metrics(
             errors, estimate[0].time if estimate else 0.0,
-            options.convergence_threshold_m, options.convergence_window_s, options.step_jump_threshold_m,
+            convergence_threshold_m, convergence_window_s, step_jump_threshold_m,
         )
-    if options.mode == "ort":
-        return _heading_metrics(estimate_headings, truth_headings, options.time_tolerance_s, matched_count)
+    if mode == "ort":
+        return _heading_metrics(estimate_headings, truth_headings, time_tolerance_s, matched_count)
     return None
 
 
-def _analyze_accuracy(
+def evaluate_loaded_accuracy(
     nmea_path: Path,
+    estimate: list[PositionEpoch],
     *,
-    truth_path: Path | None,
-    static_lla: tuple[float, float, float] | None,
-    truth_format: str,
-    leap_seconds: float,
-    time_tolerance_s: float,
-    error_threshold_m: float | None,
-    input_format: str,
-    stream: str,
-    heading_path: Path | None,
-    scenes_path: Path | None,
-    preloaded_truth: LoadedTruth | None,
-    preloaded_scenes: Sequence[SceneWindow] | None,
-    mode: str | None,
+    resolved_format: str,
+    effective_stream: str,
+    estimate_headings: Sequence[HeadingEpoch] = (),
+    use_estimate_headings: bool = False,
+    loaded_truth: LoadedTruth | None = None,
+    static_lla: tuple[float, float, float] | None = None,
+    static_epoch: PositionEpoch | None = None,
+    reference_path: Path | None = None,
+    scenes: Sequence[SceneWindow] | None = None,
+    time_tolerance_s: float = 0.05,
+    error_threshold_m: float | None = None,
+    mode: str | None = None,
     convergence_threshold_m: float = 0.5,
     convergence_window_s: float = 30.0,
     step_jump_threshold_m: float = 0.5,
-) -> tuple[dict[str, object], list[PositionEpoch], list[_EpochError | None]]:
-    options = _AccuracyOptions(
-        truth_format=truth_format, leap_seconds=leap_seconds, time_tolerance_s=time_tolerance_s,
-        error_threshold_m=error_threshold_m, input_format=input_format, stream=stream, mode=mode,
-        convergence_threshold_m=convergence_threshold_m, convergence_window_s=convergence_window_s,
-        step_jump_threshold_m=step_jump_threshold_m,
-    )
-    static_epoch = _validate_accuracy_inputs(truth_path, static_lla, preloaded_truth, options)
-    reference_path = preloaded_truth.path if preloaded_truth is not None else truth_path
-    resolved_format, estimate, estimate_headings, loaded_truth, scenes = _load_accuracy_inputs(
-        nmea_path, truth_path=truth_path, heading_path=heading_path, scenes_path=scenes_path,
-        preloaded_truth=preloaded_truth, preloaded_scenes=preloaded_scenes, options=options,
-    )
+) -> tuple[dict[str, object], list[EpochError | None]]:
+    """Compute the accuracy report and per-epoch errors from preloaded inputs."""
     if loaded_truth is not None:
         references = match_truth_positions((epoch.time for epoch in estimate), loaded_truth.epochs, time_tolerance_s)
     else:
@@ -550,7 +554,7 @@ def _analyze_accuracy(
 
     headings = (
         headings_at_positions(estimate, estimate_headings, time_tolerance_s)
-        if heading_path is not None else (epoch.heading_deg for epoch in estimate)
+        if use_estimate_headings else (epoch.heading_deg for epoch in estimate)
     )
     errors = [
         _position_error(epoch, reference, truth_is_orthometric, heading) if reference is not None else None
@@ -559,13 +563,14 @@ def _analyze_accuracy(
     matched = [error for error in errors if error is not None]
     fixed = _fixed_errors(matched)
     by_quality = _by_quality(matched)
-    report = {
+    report: dict[str, object] = {
         "schema_version": "1.0",
         "status": "ok" if matched else "no_matched_epochs",
         "input_format": resolved_format,
         "mode": mode,
         "mode_metrics": _mode_metrics(
-            options, estimate, errors, by_quality, estimate_headings,
+            mode, time_tolerance_s, convergence_threshold_m, convergence_window_s,
+            step_jump_threshold_m, estimate, errors, by_quality, estimate_headings,
             loaded_truth.headings if loaded_truth is not None else (), len(matched),
         ),
         "reference": {
@@ -576,7 +581,7 @@ def _analyze_accuracy(
         },
         "input": {
             "nmea_path": str(nmea_path),
-            "stream": stream,
+            "stream": effective_stream,
             "nmea_epochs": len(estimate),
             "truth_epochs": len(loaded_truth.epochs) if loaded_truth is not None else None,
             "matched_epochs": len(matched),
@@ -595,6 +600,77 @@ def _analyze_accuracy(
         "error_threshold_m": error_threshold_m,
         "limitations": list(ACCURACY_NMEA_LIMITATIONS),
     }
+    return report, errors
+
+
+def analyze_accuracy(
+    nmea_path: Path,
+    *,
+    truth_path: Path | None = None,
+    static_lla: tuple[float, float, float] | None = None,
+    truth_format: str = "auto",
+    leap_seconds: float = 18.0,
+    time_tolerance_s: float = 0.05,
+    error_threshold_m: float | None = None,
+    input_format: str = "auto",
+    stream: str = "auto",
+    heading_path: Path | None = None,
+    scenes_path: Path | None = None,
+    preloaded_truth: LoadedTruth | None = None,
+    preloaded_scenes: Sequence[SceneWindow] | None = None,
+    mode: str | None = None,
+    convergence_threshold_m: float = 0.5,
+    convergence_window_s: float = 30.0,
+    step_jump_threshold_m: float = 0.5,
+    valid_formats: Sequence[str] = POSITIONING_FORMATS,
+    valid_streams: Sequence[str] = VALID_STREAMS,
+    valid_modes: Sequence[str] = VALID_MODES,
+    position_loader: Callable[..., tuple[str, list[PositionEpoch]]] = load_positions,
+    heading_loader: Callable[..., list[HeadingEpoch]] = load_headings,
+    stream_resolver: Callable[[str, str | None, str], str] | None = None,
+    mode_evaluator: Callable[[str | None], str | None] | None = None,
+    limitations_for_format: Callable[[str], Sequence[str]] | None = None,
+) -> tuple[dict[str, object], list[PositionEpoch], list[EpochError | None]]:
+    """Validate inputs, load positioning/truth data, and compute accuracy results."""
+    options = _AccuracyOptions(
+        truth_format=truth_format, leap_seconds=leap_seconds, time_tolerance_s=time_tolerance_s,
+        error_threshold_m=error_threshold_m, input_format=input_format, stream=stream, mode=mode,
+        convergence_threshold_m=convergence_threshold_m, convergence_window_s=convergence_window_s,
+        step_jump_threshold_m=step_jump_threshold_m,
+    )
+    static_epoch = _validate_accuracy_inputs(
+        truth_path, static_lla, preloaded_truth, options,
+        valid_formats=valid_formats, valid_streams=valid_streams, valid_modes=valid_modes,
+    )
+    reference_path = preloaded_truth.path if preloaded_truth is not None else truth_path
+    resolved_format, estimate, estimate_headings, loaded_truth, scenes = _load_accuracy_inputs(
+        nmea_path, truth_path=truth_path, heading_path=heading_path, scenes_path=scenes_path,
+        preloaded_truth=preloaded_truth, preloaded_scenes=preloaded_scenes, options=options,
+        position_loader=position_loader, heading_loader=heading_loader,
+    )
+    effective_stream = stream_resolver(stream, mode, input_format) if stream_resolver is not None else stream
+    evaluated_mode = mode_evaluator(mode) if mode_evaluator is not None else mode
+    report, errors = evaluate_loaded_accuracy(
+        nmea_path,
+        estimate,
+        resolved_format=resolved_format,
+        effective_stream=effective_stream,
+        estimate_headings=estimate_headings,
+        use_estimate_headings=heading_path is not None,
+        loaded_truth=loaded_truth,
+        static_lla=static_lla,
+        static_epoch=static_epoch,
+        reference_path=reference_path,
+        scenes=scenes,
+        time_tolerance_s=time_tolerance_s,
+        error_threshold_m=error_threshold_m,
+        mode=evaluated_mode,
+        convergence_threshold_m=convergence_threshold_m,
+        convergence_window_s=convergence_window_s,
+        step_jump_threshold_m=step_jump_threshold_m,
+    )
+    if limitations_for_format is not None:
+        report["limitations"] = list(limitations_for_format(resolved_format))
     return report, estimate, errors
 
 
@@ -635,6 +711,51 @@ def position_series(
     }
 
 
+def build_accuracy_series(
+    report: dict[str, object],
+    estimate: list[PositionEpoch],
+    errors: list[EpochError | None],
+    *,
+    route_origin: TrackPoint | None = None,
+) -> dict[str, object]:
+    """Assemble aligned ENU series and report metadata from evaluated epochs."""
+    points: list[TrackPoint] = []
+    matched: list[EpochError] = []
+    for epoch, error in zip(estimate, errors):
+        if error is not None:
+            points.append(epoch.point)
+            matched.append(error)
+    references = [error.reference for error in matched]
+    series = position_series(points, origin=references[0] if references else None)
+    ref_east_m, ref_north_m = _enu_columns(references)
+    series.update(
+        ref_east_m=ref_east_m,
+        ref_north_m=ref_north_m,
+        horizontal_m=[error.horizontal_m for error in matched],
+        vertical_m=[error.vertical_m for error in matched],
+        along_track_m=[error.along_track_m for error in matched],
+        cross_track_m=[error.cross_track_m for error in matched],
+        speed_mps=[error.speed_mps for error in matched],
+        heading_deg=[error.heading_deg for error in matched],
+    )
+    input_meta = as_dict(report["input"])
+    reference_meta = as_dict(report["reference"])
+    result: dict[str, object] = {
+        "schema_version": "1.0",
+        "has_truth": True,
+        "mode": report["mode"],
+        "input_path": input_meta["nmea_path"],
+        "reference_path": reference_meta["path"],
+        "total_epochs": len(estimate),
+        "matched_epochs": len(matched),
+        "summary": report,
+        "series": series,
+    }
+    if route_origin is not None:
+        result["route"] = position_series([epoch.point for epoch in estimate], origin=route_origin)
+    return result
+
+
 def collect_accuracy_series(
     nmea_path: Path,
     *,
@@ -654,44 +775,11 @@ def collect_accuracy_series(
     route_origin: TrackPoint | None = None,
 ) -> dict[str, object]:
     """Return all matched epochs in one ENU frame and the complete accuracy report."""
-    summary, estimate, errors = _analyze_accuracy(
+    summary, estimate, errors = analyze_accuracy(
         nmea_path, truth_path=truth_path, static_lla=static_lla, truth_format=truth_format,
         leap_seconds=leap_seconds, time_tolerance_s=time_tolerance_s,
         error_threshold_m=error_threshold_m, input_format=input_format, stream=stream,
         heading_path=heading_path, scenes_path=scenes_path, preloaded_truth=preloaded_truth,
         preloaded_scenes=preloaded_scenes, mode=mode,
     )
-    points: list[TrackPoint] = []
-    matched: list[_EpochError] = []
-    for epoch, error in zip(estimate, errors):
-        if error is not None:
-            points.append(epoch.point)
-            matched.append(error)
-    references = [error.reference for error in matched]
-    series = position_series(points, origin=references[0] if references else None)
-    ref_east_m, ref_north_m = _enu_columns(references)
-    series.update(
-        ref_east_m=ref_east_m,
-        ref_north_m=ref_north_m,
-        horizontal_m=[error.horizontal_m for error in matched],
-        vertical_m=[error.vertical_m for error in matched],
-        along_track_m=[error.along_track_m for error in matched],
-        cross_track_m=[error.cross_track_m for error in matched],
-        speed_mps=[error.speed_mps for error in matched],
-        heading_deg=[error.heading_deg for error in matched],
-    )
-    reference_path = preloaded_truth.path if preloaded_truth is not None else truth_path
-    result: dict[str, object] = {
-        "schema_version": "1.0",
-        "has_truth": True,
-        "mode": mode,
-        "input_path": str(nmea_path),
-        "reference_path": str(reference_path) if reference_path is not None else None,
-        "total_epochs": len(estimate),
-        "matched_epochs": len(matched),
-        "summary": summary,
-        "series": series,
-    }
-    if route_origin is not None:
-        result["route"] = position_series([epoch.point for epoch in estimate], origin=route_origin)
-    return result
+    return build_accuracy_series(summary, estimate, errors, route_origin=route_origin)

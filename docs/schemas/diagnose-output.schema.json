@@ -11,10 +11,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": { "const": "1.1" },
-    "status": {
-      "enum": ["completed", "needs_human", "insufficient_data"],
-      "description": "Completed means first-line evaluation finished, not that no fault exists."
-    },
+    "status": { "enum": ["completed", "needs_human", "insufficient_data"] },
     "origin": { "$ref": "#/$defs/origin" },
     "rule_summary": {
       "type": "object",
@@ -38,15 +35,11 @@
       "required": ["supplied_sources", "missing_inputs"],
       "additionalProperties": false,
       "properties": {
-        "supplied_sources": {
-          "$ref": "#/$defs/sourceList",
-          "description": "Explicit report arguments."
-        },
+        "supplied_sources": { "$ref": "#/$defs/sourceList" },
         "missing_inputs": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "enum": ["gga", "rtcm"] },
-          "description": "Core reports that were not supplied. Optional signal, accuracy, ephemeris and compare reports are not listed here. A supplied but unusable report is not absent."
+          "items": { "enum": ["gga", "rtcm"] }
         }
       }
     },
@@ -68,10 +61,7 @@
       "additionalProperties": false,
       "properties": {
         "source": { "$ref": "#/$defs/source" },
-        "field": {
-          "type": "string",
-          "description": "Field in the source report."
-        },
+        "field": { "type": "string", "description": "Field in the source report." },
         "value": { "description": "Reported value or fields used by the rule. For signal band low_cn0_ratio_pct, the value and threshold are expressed as fractions from 0 to 1." },
         "threshold": { "type": "number", "description": "First-line threshold applied to the value." }
       }

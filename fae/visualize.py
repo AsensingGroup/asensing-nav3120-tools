@@ -8,7 +8,7 @@ import gzip
 import importlib.resources
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from html import escape
 from pathlib import Path
 from typing import cast
@@ -28,29 +28,32 @@ class VisualizationError(ValueError):
 def collect_track_series(
     input_path: Path, *, input_format: str = "auto", stream: str = "auto", leap_seconds: float = 18.0,
     origin: TrackPoint | None = None,
+    position_loader: Callable[..., tuple[str, list[PositionEpoch]]] = load_positions,
 ) -> dict[str, object]:
     """Return all usable fixes in the supplied origin's or first fix's ENU frame."""
-    epochs = _track_epochs(input_path, input_format, stream, leap_seconds)
+    epochs = _track_epochs(input_path, input_format, stream, leap_seconds, position_loader=position_loader)
     return _track_dataset(input_path, epochs, origin)
 
 
 def collect_track_pair(
     primary_path: Path, secondary_path: Path, *, leap_seconds: float = 18.0,
+    position_loader: Callable[..., tuple[str, list[PositionEpoch]]] = load_positions,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Return primary and secondary series projected into one local ENU frame."""
-    primary = _track_epochs(primary_path, "auto", "auto", leap_seconds)
-    secondary = _track_epochs(secondary_path, "auto", "auto", leap_seconds)
+    primary = _track_epochs(primary_path, "auto", "auto", leap_seconds, position_loader=position_loader)
+    secondary = _track_epochs(secondary_path, "auto", "auto", leap_seconds, position_loader=position_loader)
     origin = (primary or secondary)[0].point if primary or secondary else None
     return _track_dataset(primary_path, primary, origin), _track_dataset(secondary_path, secondary, origin)
 
 
 def _track_epochs(
     input_path: Path, input_format: str, stream: str, leap_seconds: float,
+    *, position_loader: Callable[..., tuple[str, list[PositionEpoch]]] = load_positions,
 ) -> list[PositionEpoch]:
     if not math.isfinite(leap_seconds):
         raise VisualizationError("leap_seconds must be finite")
     try:
-        _, epochs = load_positions(
+        _, epochs = position_loader(
             input_path, input_format=input_format, stream=stream, leap_seconds=leap_seconds,
         )
     except (OSError, ValueError) as exc:
@@ -92,17 +95,21 @@ def collect_plot_dataset(
     time_tolerance_s: float = 0.05,
     shared_route: bool = False,
     origin: TrackPoint | None = None,
+    position_loader: Callable[..., tuple[str, list[PositionEpoch]]] = load_positions,
+    accuracy_collector: Callable[..., dict[str, object]] = collect_accuracy_series,
+    truth_loader: Callable[..., LoadedTruth] | None = None,
 ) -> dict[str, object]:
     """Collect full-resolution epochs in the truth or supplied local ENU frame."""
     if truth_path is not None or static_lla is not None or preloaded_truth is not None:
         truth = preloaded_truth
         if truth is None and shared_route and truth_path is not None:
-            truth = load_truth(
+            active_truth_loader = load_truth if truth_loader is None else truth_loader
+            truth = active_truth_loader(
                 truth_path, truth_format=truth_format, leap_seconds=leap_seconds,
                 time_tolerance_s=time_tolerance_s, include_headings=mode == "ort",
             )
         route_origin = truth.epochs[0].point if shared_route and truth is not None and truth.epochs else None
-        dataset = collect_accuracy_series(
+        dataset = accuracy_collector(
             input_path, truth_path=truth_path, static_lla=static_lla, truth_format=truth_format,
             input_format=input_format, stream=stream, heading_path=heading_path, scenes_path=scenes_path,
             preloaded_truth=truth, preloaded_scenes=preloaded_scenes,
@@ -121,7 +128,8 @@ def collect_plot_dataset(
             }
         return dataset
     dataset = collect_track_series(
-        input_path, input_format=input_format, stream=stream, leap_seconds=leap_seconds, origin=origin,
+        input_path, input_format=input_format, stream=stream, leap_seconds=leap_seconds,
+        origin=origin, position_loader=position_loader,
     )
     dataset["mode"] = mode
     return dataset
@@ -196,9 +204,10 @@ def export_interactive_html(
     leap_seconds: float = 18.0,
     time_tolerance_s: float = 0.05,
     title: str | None = None,
+    dataset_collector: Callable[..., dict[str, object]] = collect_plot_dataset,
 ) -> dict[str, object]:
     """Export a standalone HTML plot and return its machine-readable summary."""
-    dataset = collect_plot_dataset(
+    dataset = dataset_collector(
         input_path, truth_path=truth_path, static_lla=static_lla, truth_format=truth_format,
         input_format=input_format, stream=stream, heading_path=heading_path, scenes_path=scenes_path,
         mode=mode, leap_seconds=leap_seconds, time_tolerance_s=time_tolerance_s,

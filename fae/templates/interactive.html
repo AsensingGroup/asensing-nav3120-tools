@@ -102,10 +102,16 @@ function renderPlots(dataset) {
     ["invalid", "Invalid (0)"], ["single", "Single (1)"], ["single_point", "Single (1)"],
     ["dgps", "Differential (2)"], ["differential", "Differential (2)"],
     ["rtk_fixed", "Fixed (4)"], ["rtk_float", "Float (5)"],
-    ["estimated_dr", "INS/DR (6)"], ["dead_reckoning", "INS/DR (6)"]
+    ["estimated_dr", "Dead reckoning (6)"], ["dead_reckoning", "Dead reckoning (6)"]
   ]);
+  const customQualityLabels = dataset.quality_labels && typeof dataset.quality_labels === "object"
+    ? dataset.quality_labels : null;
   const colorForQuality = quality => qualityColors.get(quality) ?? "#697586";
-  const labelForQuality = quality => qualityLabels.get(quality) ?? quality;
+  const labelForQuality = quality => {
+    const custom = customQualityLabels && Object.hasOwn(customQualityLabels, quality)
+      ? customQualityLabels[quality] : null;
+    return typeof custom === "string" && custom ? custom : (qualityLabels.get(quality) ?? quality);
+  };
   const errorCurves = [
     {key: "horizontal_m", name: "Horizontal", unit: "m", color: "#1761b0", active: true},
     {key: "vertical_m", name: "|Vertical|", unit: "m", color: "#aa423b", active: true},

@@ -121,7 +121,7 @@ class PositioningTest(unittest.TestCase):
         self.assertEqual(load_positions(self.path), ("auto", []))
         with self.assertRaisesRegex(ValueError, "format"):
             load_positions(self.path, input_format="unknown")
-        for stream in ("unknown", "ins"):
+        for stream in ("unknown", "GNSS"):
             with self.subTest(stream=stream), self.assertRaisesRegex(
                 ValueError, f"^Unsupported positioning stream: {stream}$"
             ):

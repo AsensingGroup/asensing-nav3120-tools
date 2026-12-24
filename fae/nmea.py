@@ -9,6 +9,7 @@ counts epochs per quality indicator.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from math import isfinite
 from pathlib import Path
@@ -16,6 +17,9 @@ from typing import Iterable
 
 SECONDS_PER_DAY = 86400.0
 KNOTS_PER_MPS = 1.943844
+_EMBEDDED_NMEA_RE = re.compile(
+    r"\$([A-Z0-9]{3,16},[\x20-\x23\x25-\x29\x2b-\x7e]*)\*([0-9A-Fa-f]{2})(?![0-9A-Fa-f])"
+)
 
 # GGA quality indicator values defined by NMEA 0183.
 QUALITY_LABELS = {
@@ -184,24 +188,25 @@ def validated_nmea_fields(sentence: str) -> list[str] | None:
     return payload.split(",")
 
 
-def extract_nmea_sentence(line: str) -> str | None:
-    """Return a leading NMEA sentence, or a checksum-verified sentence embedded after binary bytes."""
+def extract_nmea_sentences(line: str) -> list[str]:
+    """Return checksum-verified NMEA sentences embedded in a line, or a raw leading sentence."""
     sentence = line.strip()
+    valid = [
+        match.group(0)
+        for match in _EMBEDDED_NMEA_RE.finditer(sentence)
+        if checksum(match.group(1)) == match.group(2).upper()
+    ]
+    if valid:
+        return valid
     if sentence.startswith("$"):
-        return sentence
-    dollar = sentence.rfind("$")
-    if dollar < 0:
-        return None
-    candidate = sentence[dollar:]
-    payload, given = split_sentence(candidate)
-    if given is None or len(given) != 2 or not candidate.isascii():
-        return None
-    header, separator, _ = payload.partition(",")
-    if not separator or not (3 <= len(header) <= 6 and header.isalnum() and header.isupper()):
-        return None
-    if checksum(payload) != given.upper():
-        return None
-    return candidate
+        return [sentence]
+    return []
+
+
+def extract_nmea_sentence(line: str) -> str | None:
+    """Return the first extracted NMEA sentence on a line, if any."""
+    sentences = extract_nmea_sentences(line)
+    return sentences[0] if sentences else None
 
 
 def parse_nmea_time(value: str) -> float:
@@ -341,12 +346,10 @@ def parse_agstd_lines(lines: Iterable[str]) -> AgstdParseResult:
     """Parse $AGSTD sentences, recording every rejected line by reason."""
     accumulator = _AgstdAccumulator()
     for raw in lines:
-        sentence = extract_nmea_sentence(raw)
-        if sentence is None:
-            continue
-        payload, given = split_sentence(sentence)
-        if payload.split(",", 1)[0] == "AGSTD":
-            accumulator.add(payload, given)
+        for sentence in extract_nmea_sentences(raw):
+            payload, given = split_sentence(sentence)
+            if payload.split(",", 1)[0] == "AGSTD":
+                accumulator.add(payload, given)
     return accumulator.result
 
 
@@ -363,51 +366,49 @@ def parse_gga_lines(lines: Iterable[str]) -> GgaParseResult:
 
     for raw in lines:
         result.lines_total += 1
-        sentence = extract_nmea_sentence(raw)
-        if sentence is None:
-            continue
-        payload, given = split_sentence(sentence)
-        fields = payload.split(",")
-        if fields[0] == "AGSTD":
-            agstd.add(payload, given)
-            continue
-        if not fields[0].endswith("GGA"):
-            continue
-        result.gga_sentences += 1
+        for sentence in extract_nmea_sentences(raw):
+            payload, given = split_sentence(sentence)
+            fields = payload.split(",")
+            if fields[0] == "AGSTD":
+                agstd.add(payload, given)
+                continue
+            if not fields[0].endswith("GGA"):
+                continue
+            result.gga_sentences += 1
 
-        if given is None:
-            result.malformed_epochs += 1
-            continue
-        if checksum(payload) != given.upper():
-            result.checksum_failures += 1
-            continue
+            if given is None:
+                result.malformed_epochs += 1
+                continue
+            if checksum(payload) != given.upper():
+                result.checksum_failures += 1
+                continue
 
-        try:
-            raw_time = parse_nmea_time(fields[1])
-            quality = int(fields[6]) if fields[6] else 0
-            satellites = int(fields[7]) if len(fields) > 7 and fields[7] else None
-        except (IndexError, ValueError):
-            result.malformed_epochs += 1
-            continue
+            try:
+                raw_time = parse_nmea_time(fields[1])
+                quality = int(fields[6]) if fields[6] else 0
+                satellites = int(fields[7]) if len(fields) > 7 and fields[7] else None
+            except (IndexError, ValueError):
+                result.malformed_epochs += 1
+                continue
 
-        time = unwrap_time(raw_time, previous_time)
-        if previous_time is not None and time < previous_time:
-            result.out_of_order_epochs += 1
-        previous_time = time if previous_time is None else max(previous_time, time)
+            time = unwrap_time(raw_time, previous_time)
+            if previous_time is not None and time < previous_time:
+                result.out_of_order_epochs += 1
+            previous_time = time if previous_time is None else max(previous_time, time)
 
-        if time in seen:
-            result.duplicate_timestamps += 1
-            continue
-        seen.add(time)
-        result.epochs.append(
-            GgaEpoch(
-                time,
-                quality,
-                satellites,
-                hdop=parse_optional_float(fields, 8),
-                diff_age_s=parse_optional_float(fields, 13),
+            if time in seen:
+                result.duplicate_timestamps += 1
+                continue
+            seen.add(time)
+            result.epochs.append(
+                GgaEpoch(
+                    time,
+                    quality,
+                    satellites,
+                    hdop=parse_optional_float(fields, 8),
+                    diff_age_s=parse_optional_float(fields, 13),
+                )
             )
-        )
 
     if agstd.result.agstd_sentences:
         result.agstd = agstd.result

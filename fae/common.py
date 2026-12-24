@@ -61,6 +61,7 @@ def prepare_output_paths(
 
 def write_json_file(path: Path, payload: dict[str, object]) -> None:
     """Write stable, indented UTF-8 JSON terminated by a newline."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=False) + "\n",
         encoding="utf-8",

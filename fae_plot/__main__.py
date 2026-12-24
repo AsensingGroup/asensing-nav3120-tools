@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, PlotDependencyError) as exc:
         parser.exit(1, f"{parser.prog}: {exc}\n")
 
-    summary = {key: value for key, value in dataset.items() if key != "series"}
+    summary = {key: value for key, value in dataset.items() if key not in ("series", "quality_labels")}
     summary["charts"] = [str(path) for path in chart_paths]
     print(json.dumps(summary))
     return 0

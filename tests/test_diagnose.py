@@ -180,8 +180,30 @@ class DiagnosisTest(unittest.TestCase):
         evidence["gaps"] = [{"start_ms": 1000, "end_ms": 7000, "duration_s": 6.0}]
         report = diagnose_evidence(rtcm_report=evidence)
         finding = self.assert_finding(report, "D01", "probable")
+        self.assertEqual(finding["evidence"], [{
+            "source": "rtcm", "field": "gaps", "value": evidence["gaps"], "threshold": 2.0,
+        }])
         self.assertIn("not host receive time", finding["limitations"][0])
         self.assertIn("network disconnect cannot be proven", finding["limitations"][0])
+
+    def test_d01_gap_respects_duration_threshold_and_ppp_mode(self) -> None:
+        for mode, gaps, expected_rule, expected_status in (
+            (None, [{"start_ms": 1000, "end_ms": 1200, "duration_s": 0.2}], "not_triggered", "completed"),
+            ("rtk", [{"start_ms": 1000, "end_ms": 3000, "duration_s": 2.0}], "not_triggered", "completed"),
+            ("rtk", [{"start_ms": 1000, "end_ms": 3100, "duration_s": 2.1}], "triggered", "needs_human"),
+            ("rtk", [{"start_ms": 1000, "end_ms": 1200}, {"duration_s": True}, {"duration_s": float("nan")}], "not_triggered", "completed"),
+            ("ppp", [{"start_ms": 1000, "end_ms": 7000, "duration_s": 6.0}], "not_triggered", "completed"),
+            (" PPP ", [{"start_ms": 1000, "end_ms": 1200, "duration_s": 0.2}], "not_triggered", "completed"),
+        ):
+            with self.subTest(mode=mode, gaps=gaps):
+                evidence = rtcm()
+                evidence["gaps"] = gaps
+                report = diagnose_evidence(rtcm_report=evidence, mode=mode)
+                self.assertEqual(report["rule_summary"]["D01"], expected_rule)
+                self.assertEqual(report["status"], expected_status)
+                if expected_rule == "triggered":
+                    finding = self.assert_finding(report, "D01", "probable")
+                    self.assertEqual(finding["evidence"][0]["threshold"], 2.0)
 
     def test_missing_observations_leave_rules_unknown(self) -> None:
         no_metrics = gga()
